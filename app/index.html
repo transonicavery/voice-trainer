@@ -122,7 +122,6 @@ input[type=text]{background:var(--panel2);border:1px solid var(--line);color:var
     <button data-tab="exercises">Exercises</button>
     <button data-tab="history">History</button>
     <button data-tab="together">Together</button>
-    <button data-tab="about">Tips</button>
   </nav>
   <div class="spacer"></div>
   <span id="updBar" style="display:none"><span id="updBarTxt"></span><button class="btn small primary" id="updInstall">Restart to update</button></span>
@@ -252,6 +251,11 @@ input[type=text]{background:var(--panel2);border:1px solid var(--line);color:var
     <div id="histTable"></div>
     <div class="controls"><button class="btn small" id="exportHist">Export CSV</button><button class="btn small" id="clearHist">Clear history</button></div>
   </div>
+  <div class="card" style="margin-top:16px">
+    <h2>Version</h2>
+    <div class="row"><span id="verTxt">Voice Trainer</span><b id="updStatus" style="font-weight:400;color:var(--muted)"></b></div>
+    <div class="controls"><button class="btn small" id="updCheck">Check for updates</button></div>
+  </div>
 </section>
 
 <!-- TOGETHER -->
@@ -293,45 +297,6 @@ input[type=text]{background:var(--panel2);border:1px solid var(--line);color:var
   </div>
 </section>
 
-<!-- ABOUT -->
-<section id="about" class="tab">
-  <div class="grid">
-    <div class="col">
-      <div class="card">
-        <h2>How voice feminization works</h2>
-        <p style="line-height:1.6">Most people focus on <b>pitch</b> first, but <b>resonance</b> usually matters more to how a voice is perceived. Resonance is the size and shape of the space your sound passes through. A voice at 200 Hz with dark resonance can still read as masculine, and a voice at 160 Hz with bright resonance often reads as feminine.</p>
-        <p style="line-height:1.6">Things people commonly work on:</p>
-        <ul style="line-height:1.7">
-          <li><b>Pitch</b>: a speaking average of roughly 165–220 Hz is common. The graph's pink band shows your target.</li>
-          <li><b>Resonance / brightness</b>: a smaller-sounding vocal tract, practised with a raised larynx and a forward tongue. Watch the resonance meter while you talk.</li>
-          <li><b>Vocal weight</b>: a lighter, less "buzzy" sound with less vocal-fold mass. Imagine speaking softly, not breathily.</li>
-          <li><b>Intonation</b>: more pitch movement, with varied rises and falls. Watch for a flat line on the graph.</li>
-        </ul>
-      </div>
-    </div>
-    <div class="col">
-      <div class="card">
-        <h2>Vocal health</h2>
-        <div class="note-box">
-          • Practise in short sessions of 10–20 minutes, a few times a day. That works better than one long session.<br>
-          • Stop if you feel pain, scratchiness, or hoarseness. Training should never hurt.<br>
-          • Drink water and warm up first. Lip trills and hums are good warm-ups.<br>
-          • Don't push your pitch up by squeezing your throat. A lighter weight and a brighter resonance do most of the work.<br>
-          • If you can, see a speech-language pathologist who specialises in gender-affirming voice care.
-        </div>
-      </div>
-      <div class="card">
-        <h2>Version</h2>
-        <div class="row"><span id="verTxt">Voice Trainer</span><b id="updStatus" style="font-weight:400;color:var(--muted)"></b></div>
-        <div class="controls"><button class="btn small" id="updCheck">Check for updates</button></div>
-      </div>
-      <div class="card">
-        <h2>Measurement notes</h2>
-        <p class="hint" style="line-height:1.6;font-size:13px">Pitch is measured with the YIN algorithm. Resonance is the vocal tract length implied by F2, F3 and F4, averaged over about 4 seconds of speech. Weight compares the lowest harmonic with the ones above it, corrected for formants and pitch. Both are estimates: compare them with your own baseline, on the same microphone at the same distance. Echo cancellation and noise suppression are turned off so they don't distort the reading, so a headset mic helps. Your history is stored only on this computer.</p>
-      </div>
-    </div>
-  </div>
-</section>
 </main>
 
 <script>
