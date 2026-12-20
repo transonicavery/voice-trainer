@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, screen, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { autoUpdater } = require('electron-updater');
 
 const MIN_W = 260, MIN_H = 150;
 let win = null, overlay = null, grab = null;
@@ -96,7 +97,32 @@ app.whenReady().then(() => {
   win.on('closed', () => { win = null; if (overlay) overlay.destroy(); });
 
   win.loadFile(path.join(__dirname, 'index.html'));
+  setupUpdates();
 });
+
+// ---- Updates from GitHub Releases (installed copies only) ----
+let updState = { state: 'none' };
+function updStatus(s) {
+  updState = s;
+  if (win && !win.isDestroyed()) win.webContents.send('update-status', s);
+}
+function setupUpdates() {
+  if (!app.isPackaged) return updStatus({ state: 'dev' });
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;      // a downloaded update also installs on a normal quit
+  autoUpdater.on('checking-for-update', () => updStatus({ state: 'checking' }));
+  autoUpdater.on('update-available', (i) => updStatus({ state: 'downloading', version: i.version, pct: 0 }));
+  autoUpdater.on('download-progress', (p) => updStatus({ state: 'downloading', version: updState.version, pct: Math.round(p.percent) }));
+  autoUpdater.on('update-not-available', () => updStatus({ state: 'current' }));
+  autoUpdater.on('update-downloaded', (i) => updStatus({ state: 'ready', version: i.version }));
+  autoUpdater.on('error', (e) => updStatus({ state: 'error', message: String((e && e.message) || e).split('\n')[0].slice(0, 200) }));
+  const check = () => autoUpdater.checkForUpdates().catch(() => {});
+  setTimeout(check, 3000);
+  setInterval(check, 4 * 3600 * 1000);
+}
+ipcMain.handle('update-get', () => ({ version: app.getVersion(), ...updState }));
+ipcMain.on('update-check', () => { if (app.isPackaged && updState.state !== 'downloading') autoUpdater.checkForUpdates().catch(() => {}); });
+ipcMain.on('update-install', () => { if (updState.state === 'ready') autoUpdater.quitAndInstall(true, true); });
 
 ipcMain.on('overlay-close', () => { if (overlay) overlay.close(); });
 ipcMain.on('overlay-lock', (e, rect) => { lockRect = rect; overlayTick(); });

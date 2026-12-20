@@ -8,3 +8,10 @@ contextBridge.exposeInMainWorld('overlayApi', {
   grabEnd: () => ipcRenderer.send('overlay-grab-end'),
   onClosed: (fn) => ipcRenderer.on('overlay-closed', () => fn())
 });
+
+contextBridge.exposeInMainWorld('updateApi', {
+  get: () => ipcRenderer.invoke('update-get'),
+  check: () => ipcRenderer.send('update-check'),
+  install: () => ipcRenderer.send('update-install'),
+  onStatus: (fn) => ipcRenderer.on('update-status', (e, s) => fn(s))
+});

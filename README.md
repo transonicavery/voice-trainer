@@ -4,7 +4,11 @@ Desktop voice training app (Electron): live pitch, resonance and vocal weight ag
 
 ## Download
 
-Get `Voice.Trainer-win64.zip` from [Releases](../../releases), unzip it, and run `Voice Trainer.exe`. The app isn't code-signed, so the first time Windows shows "Windows protected your PC": click **More info → Run anyway**.
+Get **Voice-Trainer-Setup-x.y.z.exe** from the [latest release](../../releases/latest) and run it. It installs for your Windows user (no admin needed) and adds Start menu and desktop shortcuts. The app isn't code-signed, so Windows may show "Windows protected your PC" the first time: click **More info → Run anyway**.
+
+Installed copies update themselves: on launch (and every few hours) the app checks GitHub Releases, downloads a newer version in the background, and shows **Restart to update**. Tips → Version has **Check for updates**.
+
+A portable zip is also attached to each release; it doesn't update itself.
 
 ## Scoreboard rooms
 
@@ -16,5 +20,9 @@ On the **Together** tab, create a room and send the code to friends, or join wit
 cd app
 npm install
 npm start          # run from source
-npm run package    # writes dist/Voice Trainer-win32-x64
+npm run dist       # installer, zip and latest.yml in ../dist
 ```
+
+## Releasing
+
+Bump `version` in app/package.json, run `npm run dist`, then attach these from dist/ to a new GitHub release tagged `v<version>`: the Setup .exe, its .blockmap, latest.yml and the zip. Installed copies pick it up from latest.yml.

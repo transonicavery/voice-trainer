@@ -123,8 +123,9 @@ input[type=text]{background:var(--panel2);border:1px solid var(--line);color:var
     <button data-tab="about">Tips</button>
   </nav>
   <div class="spacer"></div>
+  <span id="updBar" style="display:none" class="hint"><span id="updBarTxt"></span> <button class="btn small primary" id="updInstall">Restart to update</button></span>
   <button class="btn small" id="ovBtn">Overlay</button>
-  <div class="hint">Space = start/stop · R = record · O = overlay</div>
+  <div class="hint">Space = start/stop · R = record · O = overlay · N = new prompt</div>
 </header>
 
 <main>
@@ -169,7 +170,7 @@ input[type=text]{background:var(--panel2);border:1px solid var(--line);color:var
       <div class="card">
         <h2>Current exercise</h2>
         <div class="prompt" id="prompt"><div class="t">Free practice</div>Talk, read, or hum. Keep the line in the pink band, and keep your throat relaxed. You can load a guided exercise from the <b>Exercises</b> tab.</div>
-        <div class="controls"><button class="btn small" id="nextPrompt">Give me something to say</button><button class="btn small" id="clearPrompt">Clear</button></div>
+        <div class="controls"><button class="btn small" id="nextPrompt">Give me something to say</button><select id="promptCat" style="background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:5px"></select><button class="btn small" id="clearPrompt">Clear</button></div>
       </div>
     </div>
 
@@ -299,6 +300,11 @@ input[type=text]{background:var(--panel2);border:1px solid var(--line);color:var
           • Don't push your pitch up by squeezing your throat. A lighter weight and a brighter resonance do most of the work.<br>
           • A speech-language pathologist who specialises in gender-affirming voice care is well worth it if you can get to one.
         </div>
+      </div>
+      <div class="card">
+        <h2>Version</h2>
+        <div class="row"><span id="verTxt">Voice Trainer</span><b id="updStatus" style="font-weight:400;color:var(--muted)"></b></div>
+        <div class="controls"><button class="btn small" id="updCheck">Check for updates</button></div>
       </div>
       <div class="card">
         <h2>Measurement notes</h2>
@@ -704,7 +710,7 @@ function updateReadout(f){
     $('hz').innerHTML=Math.round(f)+'<small>Hz</small>';
     $('noteName').textContent=noteName(f);
     const z=$('zone');
-    if(f<settings.low){z.className='zone low';z.textContent=f<135?'Below target (lower range)':'Below target (androgynous range)';}
+    if(f<settings.low){z.className='zone low';z.textContent='Below target';}
     else if(f>settings.high){z.className='zone high';z.textContent='Above target';}
     else{z.className='zone in';z.textContent='In target ✓';}
   }else{
@@ -779,13 +785,11 @@ function drawPlots(tNow,show){
 function xMap(W,d,tNow,win){return t=>40*d+(W-40*d)*(1-(tNow-t)/win);}
 function drawPitch(tNow,win){
   const {g,W,H,d}=ctxOf('graph');g.clearRect(0,0,W,H);
-  g.fillStyle='rgba(159,211,240,0.05)';g.fillRect(0,yOf(155,H),W,yOf(85,H)-yOf(155,H));
   const yh=yOf(settings.high,H),yl=yOf(settings.low,H);
   g.fillStyle='rgba(240,166,202,0.14)';g.fillRect(0,yh,W,yl-yh);
   g.strokeStyle='rgba(240,166,202,0.5)';g.lineWidth=d;g.setLineDash([4*d,4*d]);
   g.beginPath();g.moveTo(0,yh);g.lineTo(W,yh);g.moveTo(0,yl);g.lineTo(W,yl);g.stroke();g.setLineDash([]);
   gridLines(g,W,H,d,pTicks(),v=>yOf(v,H));
-  g.fillStyle='rgba(159,211,240,0.45)';if(drawWin!==window)g.fillStyle=BLUE;if(yOf(85,H)-yOf(155,H)>24*d)g.fillText('typical male',W-90*d,(yOf(85,H)+yOf(155,H))/2+4*d);
   g.fillStyle='rgba(240,166,202,0.7)';if(drawWin!==window)g.fillStyle=PINK;g.fillText('target',W-60*d,yh+14*d);
   let friends=0;
   if(drawWin!==window&&settings.ov.show.fr&&room.code){
@@ -1044,27 +1048,140 @@ $('ovBtn').onclick=e=>{e.currentTarget.blur();toggleOverlay();};
 
 // ---------- Keyboard ----------
 document.addEventListener('keydown',e=>{
-  if(e.target.tagName==='INPUT')return;
+  if(e.target.tagName==='INPUT'||e.target.tagName==='SELECT')return;
   if(e.code==='Space'){e.preventDefault();running?stop():start();}
   if(e.key==='r'||e.key==='R')toggleRec();
+  if((e.key==='n'||e.key==='N')&&!e.repeat&&!e.ctrlKey&&!e.altKey)randomPrompt();
   if((e.key==='o'||e.key==='O')&&!e.repeat)toggleOverlay();
 });
 
 // ---------- Exercises ----------
-const SPEAK=[
-  "What did you have for breakfast this morning, and would you have it again?",
-  "Describe the room you're in as if you were selling it.",
-  "Tell me about a show or game you've been into lately.",
-  "What's a small thing that made you happy this week?",
-  "Give directions from your home to the nearest grocery store.",
-  "If you could live anywhere for a year, where would it be and why?",
-  "Order a coffee: \"Hi! Could I get a medium oat latte, please? Thanks so much!\"",
-  "Answer the phone: \"Hello? Oh hey! Yeah, I'm free. What's up?\"",
-  "Describe your favourite meal step by step.",
-  "Explain how to do something you're good at.",
-  "What would your perfect lazy Sunday look like?",
-  "Talk about a place you visited that surprised you."
-];
+// Speaking prompts by kind. Each kind is dealt from a shuffled deck, so nothing repeats until all are used.
+const PROMPTS={
+  chat:{label:'Everyday chat',time:'30–60 s',items:[
+    "What did you have for breakfast today, and would you have it again tomorrow?",
+    "Tell me about your plans for the weekend, even if the plan is doing nothing.",
+    "What's a show, game or book you've been into lately? What's it about?",
+    "What's a small thing that made you happy this week?",
+    "Talk about the weather where you are, and what you'd rather it was doing.",
+    "What's the last thing you bought that you were really pleased with?",
+    "Who's someone you talked to today, and what did you talk about?",
+    "What does a normal weekday look like for you, from waking up to going to bed?",
+    "What's something you're looking forward to this month?",
+    "What's a hobby you'd pick up if you had more time? Why that one?",
+    "What's on your to-do list right now? Go through it out loud.",
+    "Tell me about a pet you have, had, or would love to have.",
+    "What's your go-to order at a café or restaurant you like?",
+    "What music have you been listening to lately, and when do you listen to it?",
+    "What did you do yesterday evening?",
+    "If a friend visited your town for a day, where would you take them?"]},
+  story:{label:'Tell a story',time:'60–90 s',items:[
+    "Tell me about a trip that didn't go to plan.",
+    "Describe the best meal you've ever had: where, who with, and what was on the plate.",
+    "Tell me about a time you got lost.",
+    "Tell me about your first job, or the first time you earned money.",
+    "Describe a teacher, coach or mentor you remember and why.",
+    "Tell me about a time something went wrong in the kitchen.",
+    "What's the funniest thing that's happened to you with a friend?",
+    "Tell me about a time you were really proud of yourself.",
+    "Describe a place you lived as a kid, room by room.",
+    "Tell me about a concert, game or event you went to.",
+    "Tell me about the last time you tried something completely new.",
+    "Describe a day when everything seemed to go right.",
+    "Tell me about a gift you gave someone, and how they reacted.",
+    "Tell me how you met one of your closest friends.",
+    "Tell me about a time you had to be brave."]},
+  opinion:{label:'Opinions',time:'45–60 s',items:[
+    "Is it better to be early or exactly on time? Convince me.",
+    "Pineapple on pizza: defend your answer.",
+    "Would you rather live in a busy city or a quiet small town? Why?",
+    "What's an overrated thing everyone seems to love?",
+    "What's an underrated food that more people should try?",
+    "Are video games art? Make the case either way.",
+    "Should breakfast food be allowed at dinner? Argue it.",
+    "Books or films: which tells a story better?",
+    "What's the best season of the year, and why are the others wrong?",
+    "Is it rude to text instead of calling? Explain.",
+    "What's one rule you'd add to everyday life if you could?",
+    "Cats or dogs? Give three reasons.",
+    "Is it better to plan a holiday in detail or just go and see what happens?",
+    "What's the most useful thing you ever learned, and who should learn it next?",
+    "Should everyone learn to cook? Why or why not?"]},
+  describe:{label:'Describe',time:'30–60 s',items:[
+    "Describe the room you're in as if you were selling it.",
+    "Describe your favourite outfit in as much detail as you can.",
+    "Give directions from your home to the nearest shop.",
+    "Explain how to make a cup of tea or coffee, step by step.",
+    "Describe your dream home, starting at the front door.",
+    "Explain the rules of a game you know well to someone who's never played it.",
+    "Describe the view from the nearest window.",
+    "Explain how to do something you're good at.",
+    "Describe your favourite meal, from the first ingredient to the plate.",
+    "Describe a photo you love without showing it.",
+    "Describe what's in your bag or on your desk right now.",
+    "Describe a perfect lazy Sunday, hour by hour.",
+    "Describe a character from a show or game so someone could picture them.",
+    "Explain how your favourite app or gadget works to a grandparent.",
+    "Describe the sounds you can hear right now."]},
+  roleplay:{label:'Role-play',time:'20–40 s',items:[
+    "Order at a café: \"Hi! Could I get a medium oat latte and one of the almond croissants, please? It's for here. Thanks so much!\"",
+    "Answer the phone: \"Hello? Oh, hey! Yeah, I'm free. What's up?\"",
+    "Leave a voicemail: \"Hi, it's me. Just calling to see if you're still on for Saturday. Give me a ring when you can. Bye!\"",
+    "Book a table: \"Hi, I'd like to book a table for four on Friday at seven, please. The name is …\"",
+    "Introduce yourself to a new coworker and ask them about their weekend.",
+    "Return something at a shop: explain what's wrong with it and what you'd like instead.",
+    "Call a doctor's office to move an appointment to next week.",
+    "Order a takeaway over the phone, including one change to a dish.",
+    "Ask a stranger for directions to the train station, then thank them.",
+    "Greet a friend you haven't seen in a year and catch up for 30 seconds.",
+    "Ask a shop assistant whether they have something in a different size or colour.",
+    "Say hello to your neighbour and ask about their garden.",
+    "Check in at a hotel: give your name, ask about breakfast and the Wi-Fi.",
+    "Give a short toast at a friend's birthday dinner.",
+    "Call customer support about a late delivery. Stay friendly but firm.",
+    "Introduce yourself at the start of a video call at work."]},
+  read:{label:'Read aloud',time:'one breath per line',items:[
+    "Please leave the keys on the green seat by the street.",
+    "We need three sweet peas and a piece of cheese.",
+    "Katie made a cake today and gave Jane a slice.",
+    "Maybe we'll stay and play another game later.",
+    "She sees the sea breeze lift the leaves in the trees.",
+    "Hey, are you free this evening? We could eat at eight.",
+    "The baby's name is Amelia, and she is three weeks old.",
+    "Each evening, Steve reads easy stories to the kids.",
+    "Take the train to the lake and wait by the gate.",
+    "Lily, Nina and Eve came to tea at three.",
+    "We'll meet in the street by the café, okay?",
+    "Kayla says the parade is today, not on Wednesday.",
+    "It's been a really, really lovely day, hasn't it?",
+    "I'd like a cheese and pickle sandwich, please.",
+    "Neatly fold the sheets and place them on the bed."]},
+  question:{label:'Questions & reactions',time:'say each line with feeling',items:[
+    "Really? No way! When did that happen?",
+    "Oh, that's so nice! Did you make it yourself?",
+    "Wait, are you serious? That's amazing!",
+    "Hmm, are you sure? I thought it was on Thursday.",
+    "Oh no! Are you okay? Do you need anything?",
+    "You did? That's brilliant, well done!",
+    "Is it this one, or that one over there?",
+    "Oh, I love that! Where did you get it?",
+    "What? You're kidding. That's hilarious!",
+    "Do you want to come with us? It'll be fun!",
+    "Aww, thank you! You really didn't have to.",
+    "Can you believe it's already December?",
+    "Ooh, what are we having for dinner?",
+    "Sorry, could you say that again? I missed the last bit.",
+    "Wow. Okay. I did not see that coming!"]}
+};
+const promptDecks={};
+function dealPrompt(cat){
+  let d=promptDecks[cat];
+  if(!d||!d.length){
+    d=promptDecks[cat]=PROMPTS[cat].items.slice();
+    for(let i=d.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[d[i],d[j]]=[d[j],d[i]];}
+  }
+  return d.pop();
+}
 const PASSAGE="The morning light came in slowly through the kitchen window. I filled the kettle, set out two mugs, and waited for the water to boil. Outside, a neighbour was walking her dog along the path by the river, and the trees were just starting to turn gold. It's funny how the quiet moments before the day begins can feel like the most important ones.";
 const EXERCISES=[
   {title:"Warm-up: hums & lip trills",time:"2–3 min",steps:["Gentle yawn-sigh from high to low, 3×.","Lip trill (motorboat lips) gliding up and down.","Hum on \"mmm\" at a comfortable note in your target range, feeling buzz on the lips.","Keep it easy: no pushing."],prompt:"Hum \"mmm\" inside the pink band, then lip-trill up and down. Stay relaxed."},
@@ -1079,7 +1196,14 @@ const EXERCISES=[
   {title:"Cool-down",time:"1–2 min",steps:["Gentle hums sliding downward.","Lip trills at a relaxed pitch.","Sip some water."],prompt:"Cool down: gentle descending hums and relaxed lip trills. Then drink some water."}
 ];
 function setPrompt(title,text){$('prompt').innerHTML=`<div class="t">${title}</div>${text}`;}
-function randomPrompt(){setPrompt('Speak for 30–60 seconds',SPEAK[Math.floor(Math.random()*SPEAK.length)]);}
+function randomPrompt(){
+  const keys=Object.keys(PROMPTS),sel=$('promptCat').value;
+  const cat=sel==='any'?keys[Math.floor(Math.random()*keys.length)]:sel,p=PROMPTS[cat];
+  setPrompt(p.label+' · '+p.time,esc(dealPrompt(cat)));
+}
+$('promptCat').innerHTML='<option value="any">Any kind</option>'+Object.entries(PROMPTS).map(([k,p])=>`<option value="${k}">${p.label}</option>`).join('');
+$('promptCat').value=PROMPTS[settings.promptCat]?settings.promptCat:'any';
+$('promptCat').addEventListener('change',e=>{settings.promptCat=e.target.value;storeSettings();e.target.blur();randomPrompt();});
 $('nextPrompt').onclick=randomPrompt;
 $('clearPrompt').onclick=()=>setPrompt('Free practice','Talk, read, or hum. Keep the line in the pink band.');
 (function buildEx(){
@@ -1442,6 +1566,29 @@ $('tgLeave').onclick=async()=>{
 };
 setInterval(()=>{if($('together').classList.contains('active')){renderTgStatus();renderBoard();}},4000);
 if(room.code)tgConnect();
+
+// ---------- Updates (installed app only; main.js talks to GitHub Releases) ----------
+function showUpd(s){
+  const v=s.version?esc(s.version):'',txt={
+    dev:'Updates are checked only in the installed app.',
+    checking:'Checking for updates…',
+    current:'Up to date',
+    downloading:'Downloading version '+v+'… '+(s.pct||0)+'%',
+    ready:'Version '+v+' is ready',
+    error:'Couldn\'t check for updates: '+esc(s.message||'')
+  }[s.state]||'';
+  $('updStatus').innerHTML=txt;
+  $('updBar').style.display=s.state==='ready'?'':'none';
+  $('updBarTxt').textContent=s.state==='ready'?'Version '+s.version+' is ready.':'';
+  $('updCheck').disabled=s.state==='checking'||s.state==='downloading'||s.state==='dev';
+}
+if(window.updateApi){
+  updateApi.get().then(s=>{$('verTxt').textContent='Voice Trainer '+s.version;showUpd(s);});
+  updateApi.onStatus(s=>showUpd({...s}));
+  $('updCheck').onclick=()=>updateApi.check();
+  // Stop first so the session is saved to history before the app closes.
+  $('updInstall').onclick=()=>{if(running)stop();setTimeout(()=>updateApi.install(),300);};
+}else $('updCheck').disabled=true;
 
 applyShow();updateMeters();
 </script>

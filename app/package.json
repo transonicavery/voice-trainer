@@ -1,15 +1,62 @@
 {
   "name": "voice-trainer",
   "productName": "Voice Trainer",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "main": "main.js",
   "private": true,
   "devDependencies": {
-    "@electron/packager": "^20.3.1",
-    "electron": "^45.7.0"
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
   },
   "scripts": {
     "start": "electron .",
-    "package": "electron-packager . \"Voice Trainer\" --platform=win32 --arch=x64 --icon=icon.ico --out=../dist --overwrite --asar --ignore=\"^/package-lock\\.json$\""
+    "dist": "electron-builder --win --x64 --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "description": "Voice training with live pitch, resonance and a shared room scoreboard",
+  "author": "Avery",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/transonicavery/voice-trainer.git"
+  },
+  "build": {
+    "appId": "com.transonicavery.voicetrainer",
+    "productName": "Voice Trainer",
+    "directories": {
+      "output": "../dist"
+    },
+    "files": [
+      "index.html",
+      "main.js",
+      "preload.js",
+      "icon.png",
+      "icon.ico",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "zip"
+      ],
+      "icon": "icon.ico",
+      "artifactName": "Voice-Trainer-${version}-win64.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Voice Trainer",
+      "artifactName": "Voice-Trainer-Setup-${version}.${ext}"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "transonicavery",
+        "repo": "voice-trainer"
+      }
+    ]
   }
 }
