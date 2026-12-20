@@ -166,9 +166,12 @@ input[type=text]{background:var(--panel2);border:1px solid var(--line);color:var
         <div class="controls">
           <label class="inline">Microphone <select id="micSel" style="background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:5px;max-width:360px"></select></label>
           <span id="micWarn" style="color:var(--warn);font-size:13px"></span>
-          <div style="flex:1"></div>
-          <label class="inline" style="cursor:pointer" title="Fogs the whole screen while your pitch is out of the target range; clears while you're back in range. Silence doesn't add fog."><input type="checkbox" id="fogOn" style="accent-color:var(--accent)">Vision penalty</label>
-          <label class="inline">full fog after <select id="fogSecs" style="background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:4px"><option>5</option><option>10</option><option>15</option><option>20</option><option>30</option></select> s</label>
+        </div>
+        <div class="controls">
+          <label class="inline" style="cursor:pointer;color:var(--text)" title="Fogs the whole screen while your pitch is out of your target range; clears while you're back in range. Silence doesn't add fog."><input type="checkbox" id="fogOn" style="accent-color:var(--accent)">Vision penalty</label>
+          <label class="inline">Starts after <input type="range" id="fogDelay" min="0" max="5" step="0.1" style="width:110px"><span id="fogDelayTxt" style="min-width:42px;font-variant-numeric:tabular-nums"></span></label>
+          <label class="inline">Full fog after <input type="range" id="fogSecs" min="0.2" max="60" step="0.1" style="width:130px"><span id="fogSecsTxt" style="min-width:42px;font-variant-numeric:tabular-nums"></span></label>
+          <label class="inline">Clears in <input type="range" id="fogClear" min="0.2" max="30" step="0.1" style="width:110px"><span id="fogClearTxt" style="min-width:42px;font-variant-numeric:tabular-nums"></span></label>
         </div>
       </div>
       <div class="card" id="mapCard">
@@ -389,16 +392,30 @@ function yin(buf,sr,thresh=0.15){
   for(let tau=1;tau<=maxTau;tau++){let s=0;for(let i=0;i<N;i++){const x=buf[i]-buf[i+tau];s+=x*x;}d[tau]=s;}
   d[0]=1;let run=0;
   for(let tau=1;tau<=maxTau;tau++){run+=d[tau];d[tau]=run>0?d[tau]*tau/run:1;}
+  const refine=tau=>{const a=d[tau-1],b=d[tau],c=d[tau+1],den=a-2*b+c;return {f:sr/(den!==0?tau+0.5*(a-c)/den:tau),conf:1-b};};
   for(let tau=minTau;tau<maxTau;tau++){
     if(d[tau]<thresh){
       while(tau+1<maxTau&&d[tau+1]<d[tau])tau++;
-      const a=d[tau-1],b=d[tau],c=d[tau+1];const den=a-2*b+c;
-      const better=den!==0?tau+0.5*(a-c)/den:tau;
-      return {f:sr/better,conf:1-b};
+      return refine(tau);
     }
   }
-  return null;
+  // No clean dip: lighter, breathier voices rarely get one. Fall back to the dips that are still clearly
+  // periodic. The deepest is often a multiple of the true period (an octave low), so among dips nearly as
+  // deep, take the one nearest the recent pitch, or failing that the shortest period.
+  const dips=[];
+  for(let tau=minTau+1;tau<maxTau-1;tau++)if(d[tau]<YIN_LOOSE&&d[tau]<=d[tau-1]&&d[tau]<=d[tau+1])dips.push(tau);
+  if(!dips.length)return null;
+  let best=dips.reduce((a,t)=>d[t]<d[a]?t:a);
+  // The deepest dip is often a multiple of the true period (an octave or more low). If a half or a third
+  // of it is also a clear dip, that shorter period is the real one.
+  for(const k of [3,2]){
+    const c=Math.round(best/k);if(c<=minTau)continue;
+    let m=c;for(let t=c-2;t<=c+2;t++)if(t>minTau&&t<maxTau&&d[t]<d[m])m=t;
+    if(d[m]<d[best]+0.12&&d[m]<YIN_LOOSE){best=m;break;}
+  }
+  const r=refine(best);r.loose=true;return r;
 }
+const YIN_LOOSE=0.45,MIN_CONF=0.55,BRIDGE_S=0.15;
 
 // ---------- Formants (Burg LPC + polynomial roots) ----------
 const FS_LPC=11000,LPC_ORDER=12;
@@ -518,7 +535,7 @@ let roll={r:[],l:[],c:[],db:[]},cur=null,lastA=0,micLabel='';
 let cal=null;                         // baseline capture in progress
 const MAXWIN=30;
 const HOLD=0.2;              // keep the graphs moving this long after voicing stops, to bridge consonants
-let plotT=0,quiet=Infinity;  // graph clock (s); time since last voiced frame (s)
+let plotT=0,quiet=Infinity,lastPitch=null,prevLoose=0;  // graph clock (s); time since last voiced frame (s)
 
 // Records mono PCM in 4096-sample blocks
 const WORKLET=`class Rec extends AudioWorkletProcessor{
@@ -715,12 +732,17 @@ function loop(){
   let f=null;
   if(rmsDb>gateDb){
     const r=yin(buf,actx.sampleRate);
-    if(r&&r.conf>0.8&&r.f>65&&r.f<600){
+    // A reading from the loose fallback only counts once the next frame agrees with it; noise doesn't.
+    let use=r&&r.conf>MIN_CONF&&r.f>65&&r.f<600;
+    if(use&&r.loose){use=prevLoose&&Math.abs(Math.log2(r.f/prevLoose))<0.09;prevLoose=r.f;}else if(r&&!r.loose)prevLoose=0;
+    if(use){
       recent.push(r.f);if(recent.length>5)recent.shift();
       f=median(recent);
       if(recent.length>=3&&Math.abs(Math.log2(r.f/f))>0.6)f=null;   // reject octave jumps
     }
-  }else recent=[];
+    // A frame or two with no reading in the middle of a word: carry the last pitch across instead of breaking the line.
+    if(f)lastPitch={f,t:now};else if(lastPitch&&now-lastPitch.t<BRIDGE_S*1000)f=lastPitch.f;
+  }else{recent=[];lastPitch=null;}
   quiet=f?0:quiet+dt;
   fogTick(f,dt);
   const advance=!settings.pauseQuiet||quiet<HOLD;
@@ -1639,17 +1661,26 @@ if(window.updateApi){
 // ---------- Vision penalty: fog the screen while out of range ----------
 // Fog builds while you voice outside the target range and clears twice as fast while you're inside it.
 // Silence (between words, or after talking in range) holds the current level.
-settings.fog=Object.assign({on:false,secs:10},settings.fog||{});
-$('fogOn').checked=settings.fog.on;$('fogSecs').value=String(settings.fog.secs);
+// delay: continuous out-of-range voicing before fog starts; secs: from clear to full; clear: from full to clear.
+settings.fog=Object.assign({on:false,secs:10,delay:0.5},settings.fog||{});
+if(settings.fog.clear==null)settings.fog.clear=settings.fog.secs/2;   // 1.5.0 cleared at twice the build rate
+$('fogOn').checked=settings.fog.on;
 $('fogOn').addEventListener('change',e=>{settings.fog.on=e.target.checked;storeSettings();e.target.blur();if(!settings.fog.on)closeFog();});
-$('fogSecs').addEventListener('change',e=>{settings.fog.secs=+e.target.value;storeSettings();e.target.blur();});
+for(const [id,k] of [['fogDelay','delay'],['fogSecs','secs'],['fogClear','clear']]){
+  const show=()=>{$(id+'Txt').textContent=(+settings.fog[k]).toFixed(1)+' s';};
+  $(id).value=settings.fog[k];show();
+  $(id).addEventListener('input',e=>{settings.fog[k]=+e.target.value;show();});
+  $(id).addEventListener('change',e=>{storeSettings();e.target.blur();});
+}
 const FOG_HTML='<!DOCTYPE html><html><head><meta charset="utf-8"><title>Voice Trainer fog</title><style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}#f{position:fixed;inset:0;pointer-events:none}</style></head><body><div id="f"></div></body></html>';
-let fogWin=null,fogL=0,fogShown=-1;
+let fogWin=null,fogL=0,fogShown=-1,fogOut=0;
 function fogTick(f,dt){
   if(!settings.fog.on)return;
-  if(f){
-    const out=f<settings.low||f>settings.high;
-    fogL=out?Math.min(1,fogL+dt/settings.fog.secs):Math.max(0,fogL-2*dt/settings.fog.secs);
+  if(f){   // silence changes nothing, including the grace timer
+    if(f<settings.low||f>settings.high){
+      fogOut+=dt;
+      if(fogOut>=settings.fog.delay)fogL=Math.min(1,fogL+dt/settings.fog.secs);
+    }else{fogOut=0;fogL=Math.max(0,fogL-dt/settings.fog.clear);}
   }
   drawFog(fogL);
 }
@@ -1666,7 +1697,7 @@ function drawFog(L){
   fogWin.document.getElementById('f').style.background=q<=0?'transparent':
     `radial-gradient(ellipse at center, rgba(10,8,16,${mid}) ${clear}%, rgba(10,8,16,${edge}) ${(+clear+28).toFixed(1)}%)`;
 }
-function closeFog(){fogL=0;fogShown=-1;if(fogWin&&!fogWin.closed)fogWin.close();fogWin=null;}
+function closeFog(){fogL=0;fogOut=0;fogShown=-1;if(fogWin&&!fogWin.closed)fogWin.close();fogWin=null;}
 window.addEventListener('beforeunload',closeFog);
 
 listMics();
