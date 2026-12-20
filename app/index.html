@@ -166,6 +166,9 @@ input[type=text]{background:var(--panel2);border:1px solid var(--line);color:var
         <div class="controls">
           <label class="inline">Microphone <select id="micSel" style="background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:5px;max-width:360px"></select></label>
           <span id="micWarn" style="color:var(--warn);font-size:13px"></span>
+          <div style="flex:1"></div>
+          <label class="inline" style="cursor:pointer" title="Fogs the whole screen while your pitch is out of the target range; clears while you're back in range. Silence doesn't add fog."><input type="checkbox" id="fogOn" style="accent-color:var(--accent)">Vision penalty</label>
+          <label class="inline">full fog after <select id="fogSecs" style="background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:4px"><option>5</option><option>10</option><option>15</option><option>20</option><option>30</option></select> s</label>
         </div>
       </div>
       <div class="card" id="mapCard">
@@ -607,6 +610,7 @@ function stop(){
     localStorage.setItem(LS_HIST,JSON.stringify(h));
   }
   tgLive(false);tgPublishSummary();
+  closeFog();
 }
 $('startBtn').onclick=()=>running?stop():start();
 
@@ -718,6 +722,7 @@ function loop(){
     }
   }else recent=[];
   quiet=f?0:quiet+dt;
+  fogTick(f,dt);
   const advance=!settings.pauseQuiet||quiet<HOLD;
   if(advance)plotT+=dt;
   const t=plotT;
@@ -1630,6 +1635,39 @@ if(window.updateApi){
   // Stop first so the session is saved to history before the app closes.
   $('updInstall').onclick=()=>{if(running)stop();setTimeout(()=>updateApi.install(),300);};
 }else $('updCheck').disabled=true;
+
+// ---------- Vision penalty: fog the screen while out of range ----------
+// Fog builds while you voice outside the target range and clears twice as fast while you're inside it.
+// Silence (between words, or after talking in range) holds the current level.
+settings.fog=Object.assign({on:false,secs:10},settings.fog||{});
+$('fogOn').checked=settings.fog.on;$('fogSecs').value=String(settings.fog.secs);
+$('fogOn').addEventListener('change',e=>{settings.fog.on=e.target.checked;storeSettings();e.target.blur();if(!settings.fog.on)closeFog();});
+$('fogSecs').addEventListener('change',e=>{settings.fog.secs=+e.target.value;storeSettings();e.target.blur();});
+const FOG_HTML='<!DOCTYPE html><html><head><meta charset="utf-8"><title>Voice Trainer fog</title><style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}#f{position:fixed;inset:0;pointer-events:none}</style></head><body><div id="f"></div></body></html>';
+let fogWin=null,fogL=0,fogShown=-1;
+function fogTick(f,dt){
+  if(!settings.fog.on)return;
+  if(f){
+    const out=f<settings.low||f>settings.high;
+    fogL=out?Math.min(1,fogL+dt/settings.fog.secs):Math.max(0,fogL-2*dt/settings.fog.secs);
+  }
+  drawFog(fogL);
+}
+function drawFog(L){
+  const open=fogWin&&!fogWin.closed;
+  if(L<=0&&!open)return;
+  if(!open){
+    fogWin=window.open('about:blank','fog');if(!fogWin)return;
+    fogWin.document.open();fogWin.document.write(FOG_HTML);fogWin.document.close();fogShown=-1;
+  }
+  const q=Math.round(L*200)/200;if(q===fogShown)return;fogShown=q;
+  // A clear centre that shrinks to nothing, edges that go nearly black, and the centre itself dimming late on.
+  const clear=(60*(1-q)).toFixed(1),edge=(0.5+0.48*q).toFixed(3),mid=(0.9*q*q).toFixed(3);
+  fogWin.document.getElementById('f').style.background=q<=0?'transparent':
+    `radial-gradient(ellipse at center, rgba(10,8,16,${mid}) ${clear}%, rgba(10,8,16,${edge}) ${(+clear+28).toFixed(1)}%)`;
+}
+function closeFog(){fogL=0;fogShown=-1;if(fogWin&&!fogWin.closed)fogWin.close();fogWin=null;}
+window.addEventListener('beforeunload',closeFog);
 
 listMics();
 applyShow();updateMeters();

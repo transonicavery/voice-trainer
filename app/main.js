@@ -4,7 +4,7 @@ const fs = require('fs');
 const { autoUpdater } = require('electron-updater');
 
 const MIN_W = 260, MIN_H = 150;
-let win = null, overlay = null, grab = null;
+let win = null, overlay = null, grab = null, fog = null, fogTimer = null;
 let lockRect = null, through = false, ticks = 0, timer = null;
 
 // Keep drawing when another window (a fullscreen game, say) covers the screen.
@@ -66,7 +66,17 @@ app.whenReady().then(() => {
   win.removeMenu();
 
   // The page opens the overlay with window.open so it can draw into it directly.
-  win.webContents.setWindowOpenHandler(({ frameName }) => frameName !== 'overlay' ? { action: 'deny' } : {
+  win.webContents.setWindowOpenHandler(({ frameName }) => frameName === 'fog' ? {
+    // Vision penalty: covers the whole screen the cursor is on (where the game is), never takes clicks or focus.
+    action: 'allow',
+    overrideBrowserWindowOptions: {
+      ...screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).bounds,
+      title: 'Voice Trainer fog',
+      frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false,
+      resizable: false, movable: false, maximizable: false, minimizable: false, fullscreenable: false,
+      alwaysOnTop: true, skipTaskbar: true, focusable: false
+    }
+  } : frameName !== 'overlay' ? { action: 'deny' } : {
     action: 'allow',
     overrideBrowserWindowOptions: {
       ...overlayBounds(),
@@ -78,7 +88,22 @@ app.whenReady().then(() => {
       focusable: false            // clicking it never takes focus from the app underneath
     }
   });
-  win.webContents.on('did-create-window', (w) => {
+  win.webContents.on('did-create-window', (w, { frameName }) => {
+    if (frameName === 'fog') {
+      fog = w;
+      // Windows trims new windows to the work area; cover the taskbar strip too.
+      w.setBounds(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).bounds);
+      w.setIgnoreMouseEvents(true);
+      w.setAlwaysOnTop(true, 'screen-saver');
+      clearInterval(fogTimer);
+      fogTimer = setInterval(() => {          // games can put themselves above other topmost windows
+        if (!fog || fog.isDestroyed()) return;
+        fog.setAlwaysOnTop(true, 'screen-saver'); fog.moveTop();
+        if (overlay && !overlay.isDestroyed()) overlay.moveTop();   // keep the overlay above the fog
+      }, 2000);
+      w.on('closed', () => { clearInterval(fogTimer); fog = null; });
+      return;
+    }
     overlay = w;
     w.setAlwaysOnTop(true, 'screen-saver');
     lockRect = null; through = false; ticks = 0;
@@ -94,7 +119,7 @@ app.whenReady().then(() => {
     });
     win.minimize();
   });
-  win.on('closed', () => { win = null; if (overlay) overlay.destroy(); });
+  win.on('closed', () => { win = null; if (overlay) overlay.destroy(); if (fog) fog.destroy(); });
 
   win.loadFile(path.join(__dirname, 'index.html'));
   setupUpdates();
