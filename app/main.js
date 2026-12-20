@@ -150,6 +150,7 @@ ipcMain.on('update-check', () => { if (app.isPackaged && updState.state !== 'dow
 ipcMain.on('update-install', () => { if (updState.state === 'ready') autoUpdater.quitAndInstall(true, true); });
 
 ipcMain.on('overlay-close', () => { if (overlay) overlay.close(); });
+ipcMain.on('app-quit', () => app.quit());
 ipcMain.on('overlay-lock', (e, rect) => { lockRect = rect; overlayTick(); });
 ipcMain.on('overlay-grab', (e, mode) => {
   if (overlay) grab = { mode, p: screen.getCursorScreenPoint(), b: overlay.getBounds() };

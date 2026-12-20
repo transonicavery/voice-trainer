@@ -1078,7 +1078,7 @@ input{flex:0 1 44px;width:44px;min-width:0;accent-color:#f0a6ca;cursor:pointer}
 <button class="ctl" data-k="pitch" title="Pitch">P</button><button class="ctl" data-k="trend" title="Resonance and weight">R</button><button class="ctl" data-k="res" title="Formants">F</button><button class="ctl" data-k="vol" title="Volume">V</button><button class="ctl" data-k="map" title="Pitch × resonance map">M</button><button class="ctl" data-k="fr" title="Friends' pitch on your pitch graph">T</button><button class="ctl" data-k="tg" title="Live room panel">L</button>
 <input class="ctl" id="oAlpha" type="range" min="0" max="100" title="Background opacity">
 <button id="oLock" title="Lock: clicks pass through to the app underneath">Lock</button>
-<button class="ctl" id="oClose" title="Back to the full app">✕</button>
+<button class="ctl" id="oApp" title="Back to the full app">App</button><button class="ctl" id="oClose" title="Quit Voice Trainer">✕</button>
 </div><div id="plots"><div class="p" data-p="pitch"><canvas id="graph"></canvas></div><div class="p" data-p="trend"><canvas id="gTrend"></canvas></div><div class="p" data-p="res"><canvas id="gRes"></canvas></div><div class="p v" data-p="vol"><canvas id="gVol"></canvas></div><div class="p m" data-p="map"><canvas id="gMap"></canvas></div><div class="p t" data-p="tg"><canvas id="gTg"></canvas></div></div></div><div id="grip" title="Resize"></div></body></html>`;
 let ov=null,ovLocked=false;
 settings.ov=Object.assign({alpha:65},settings.ov||{});
@@ -1094,7 +1094,9 @@ function toggleOverlay(){
   const q=id=>D.getElementById(id);
   ovLocked=false;
   q('oStart').onclick=()=>running?stop():start();
-  q('oClose').onclick=()=>overlayApi.close();
+  q('oApp').onclick=()=>overlayApi.close();
+  // ✕ quits. Stop first so the session reaches history and the room before the app goes.
+  q('oClose').onclick=()=>{const was=running;if(was)stop();setTimeout(()=>overlayApi.quit(),was?700:100);};
   q('oAlpha').value=settings.ov.alpha;
   const applyAlpha=()=>q('box').style.setProperty('--a',settings.ov.alpha/100);
   q('oAlpha').oninput=e=>{settings.ov.alpha=+e.target.value;applyAlpha();};
