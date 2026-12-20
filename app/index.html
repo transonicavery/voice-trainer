@@ -169,10 +169,17 @@ input[type=text]{background:var(--panel2);border:1px solid var(--line);color:var
         </div>
         <div class="controls">
           <label class="inline" style="cursor:pointer;color:var(--text)" title="Fogs the whole screen while your pitch is out of your target range; clears while you're back in range. Silence doesn't add fog."><input type="checkbox" id="fogOn" style="accent-color:var(--accent)">Vision penalty</label>
-          <label class="inline">Starts after <input type="range" id="fogDelay" min="0" max="5" step="0.1" style="width:110px"><span id="fogDelayTxt" style="min-width:42px;font-variant-numeric:tabular-nums"></span></label>
-          <label class="inline">Full fog after <input type="range" id="fogSecs" min="0.2" max="60" step="0.1" style="width:130px"><span id="fogSecsTxt" style="min-width:42px;font-variant-numeric:tabular-nums"></span></label>
-          <label class="inline">Clears in <input type="range" id="fogClear" min="0.2" max="30" step="0.1" style="width:110px"><span id="fogClearTxt" style="min-width:42px;font-variant-numeric:tabular-nums"></span></label>
+          <span class="hint" style="font-size:13px">for</span>
+          <label class="inline" style="cursor:pointer;color:var(--text)"><input type="checkbox" id="fogPitch" style="accent-color:var(--accent)">Pitch</label>
+          <label class="inline" style="cursor:pointer;color:var(--text)"><input type="checkbox" id="fogRes" style="accent-color:var(--accent)">Resonance</label>
+          <label class="inline">≥ <input type="number" id="fogResMin" min="-20" max="40" step="1" style="width:56px"> % brighter than baseline</label>
         </div>
+        <div class="controls">
+          <label class="inline">Starts after <input type="range" id="fogDelay" min="0" max="5" step="0.1" style="width:100px"><span id="fogDelayTxt" style="min-width:42px;font-variant-numeric:tabular-nums"></span></label>
+          <label class="inline">Full fog after <input type="range" id="fogSecs" min="0.2" max="60" step="0.1" style="width:100px"><span id="fogSecsTxt" style="min-width:42px;font-variant-numeric:tabular-nums"></span></label>
+          <label class="inline">Clears in <input type="range" id="fogClear" min="0.2" max="30" step="0.1" style="width:100px"><span id="fogClearTxt" style="min-width:42px;font-variant-numeric:tabular-nums"></span></label>
+        </div>
+        <div class="controls" style="margin-top:4px"><span id="fogNote" style="color:var(--warn);font-size:13px"></span></div>
       </div>
       <div class="card" id="mapCard">
         <h2>Pitch × resonance map</h2>
@@ -696,7 +703,7 @@ function finishBaseline(){
   // Changes smaller than the normal wobble of the baseline itself are not shown as changes
   b.dr=Math.max(2,150*sd('r')/b.r);b.dl=Math.max(1,1.5*sd('l'));
   settings.base=b;localStorage.setItem(LS_SET,JSON.stringify(settings));
-  cal=null;setPrompt('Baseline saved','The meters now show your change from this voice.');updateMeters();redraw();
+  cal=null;fogNote();setPrompt('Baseline saved','The meters now show your change from this voice.');updateMeters();redraw();
 }
 const resPct=r=>100*(r/settings.base.r-1);
 const signed=(v,n)=>(v>=0?'+':'−')+Math.abs(v).toFixed(n);
@@ -1680,10 +1687,21 @@ if(window.updateApi){
 // Fog builds while you voice outside the target range and clears twice as fast while you're inside it.
 // Silence (between words, or after talking in range) holds the current level.
 // delay: continuous out-of-range voicing before fog starts; secs: from clear to full; clear: from full to clear.
-settings.fog=Object.assign({on:false,secs:10,delay:0.5},settings.fog||{});
+settings.fog=Object.assign({on:false,secs:10,delay:0.5,pitch:true,res:false,resMin:5},settings.fog||{});
 if(settings.fog.clear==null)settings.fog.clear=settings.fog.secs/2;   // 1.5.0 cleared at twice the build rate
 $('fogOn').checked=settings.fog.on;
 $('fogOn').addEventListener('change',e=>{settings.fog.on=e.target.checked;storeSettings();e.target.blur();if(!settings.fog.on)closeFog();});
+// Which targets count: pitch range, resonance vs baseline, or both (off on either one builds fog).
+function fogNote(){
+  $('fogNote').textContent=settings.fog.res&&!settings.base?'Set a baseline (Resonance and weight card) for the resonance target.':
+    settings.fog.on&&!settings.fog.pitch&&!settings.fog.res?'Tick Pitch or Resonance.':'';
+}
+$('fogPitch').checked=settings.fog.pitch;$('fogRes').checked=settings.fog.res;$('fogResMin').value=settings.fog.resMin;
+for(const [id,k] of [['fogPitch','pitch'],['fogRes','res']])
+  $(id).addEventListener('change',e=>{settings.fog[k]=e.target.checked;storeSettings();e.target.blur();fogNote();});
+$('fogResMin').addEventListener('change',e=>{const v=Math.max(-20,Math.min(40,Math.round(+e.target.value||0)));e.target.value=v;settings.fog.resMin=v;storeSettings();});
+$('fogOn').addEventListener('change',fogNote);
+fogNote();
 for(const [id,k] of [['fogDelay','delay'],['fogSecs','secs'],['fogClear','clear']]){
   const show=()=>{$(id+'Txt').textContent=(+settings.fog[k]).toFixed(1)+' s';};
   $(id).value=settings.fog[k];show();
@@ -1695,7 +1713,10 @@ let fogWin=null,fogL=0,fogShown=-1,fogOut=0;
 function fogTick(f,dt){
   if(!settings.fog.on)return;
   if(f){   // silence changes nothing, including the grace timer
-    if(f<settings.low||f>settings.high){
+    const pitchOut=settings.fog.pitch&&(f<settings.low||f>settings.high);
+    // Resonance is a ~4 s running average against your baseline, so it reacts more slowly than pitch.
+    const resOut=settings.fog.res&&!!settings.base&&!!cur&&resPct(cur.r)<settings.fog.resMin;
+    if(pitchOut||resOut){
       fogOut+=dt;
       if(fogOut>=settings.fog.delay)fogL=Math.min(1,fogL+dt/settings.fog.secs);
     }else{fogOut=0;fogL=Math.max(0,fogL-dt/settings.fog.clear);}
