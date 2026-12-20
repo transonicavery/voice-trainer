@@ -46,6 +46,8 @@ button.rec.on{background:#4a1f24;border-color:var(--bad);color:var(--bad)}
 button.small{padding:5px 10px;font-size:12px}
 .meter{height:8px;background:var(--panel2);border-radius:4px;overflow:hidden;position:relative}
 .meter>div{height:100%;background:var(--accent2);width:0;transition:width .05s}
+.meter>i{position:absolute;top:0;width:2px;height:100%;background:#fff;transform:translateX(-1px)}
+.meter>div.on{background:var(--good)}
 .row{display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
 .row:last-child{border-bottom:none}
 .row b{font-weight:600;font-variant-numeric:tabular-nums}
@@ -101,6 +103,11 @@ input[type=text]{background:var(--panel2);border:1px solid var(--line);color:var
 .board .live{display:inline-block;margin-left:8px;font-size:11px;font-weight:500;color:var(--good)}
 .board .live::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--good);margin-right:5px;vertical-align:1px;animation:pulse 1.6s infinite}
 @keyframes pulse{50%{opacity:.35}}
+#tgLive{height:280px;border-radius:8px;background:#121019}
+.tg-legend{display:flex;gap:16px;flex-wrap:wrap;margin-top:10px;font-size:13px;min-height:20px}
+.tg-legend span{display:flex;align-items:center;gap:6px}
+.tg-legend i{width:12px;height:4px;border-radius:2px;display:inline-block}
+.tg-legend b{font-variant-numeric:tabular-nums;font-weight:600;min-width:54px}
 .st-ok{color:var(--good)}.st-wait{color:var(--warn)}.st-off{color:var(--bad)}
 @media (max-width:900px){.grid{grid-template-columns:1fr}}
 </style>
@@ -150,8 +157,8 @@ input[type=text]{background:var(--panel2);border:1px solid var(--line);color:var
           <button class="btn primary" id="startBtn">Start</button>
           <button class="btn rec" id="recBtn" disabled>● Record</button>
           <div style="flex:1"></div>
-          <label class="inline">Mic level <div class="meter" style="width:120px"><div id="level"></div></div></label>
-          <label class="inline">Sensitivity <input type="range" id="sens" min="1" max="100" value="60"></label>
+          <label class="inline">Mic level <div class="meter" style="width:160px" title="White tick: voice threshold. Set it just below your speaking level."><div id="level"></div><i id="gateMark"></i></div></label>
+          <label class="inline">Sensitivity <input type="range" id="sens" min="20" max="80" value="45"> <span id="sensTxt" style="min-width:48px;font-variant-numeric:tabular-nums"></span></label>
         </div>
       </div>
       <div class="card" id="mapCard">
@@ -232,6 +239,11 @@ input[type=text]{background:var(--panel2);border:1px solid var(--line);color:var
   <div class="grid">
     <div class="col">
       <div class="card">
+        <h2>Live pitch</h2>
+        <canvas id="tgLive"></canvas>
+        <div class="tg-legend" id="tgLegend"></div>
+      </div>
+      <div class="card">
         <h2>Scoreboard · this week</h2>
         <div id="tgBoard"></div>
         <div class="legend">Ranked by time in each person's own target range this week (weeks start Monday). Click a column to sort by it. Resonance is the last session's change from that person's own baseline.</div>
@@ -249,12 +261,13 @@ input[type=text]{background:var(--panel2);border:1px solid var(--line);color:var
         <div id="tgIn" style="display:none;margin-top:10px">
           <div class="row"><span>Room code</span><b id="tgCodeShow"></b></div>
           <div class="row"><span>Connection</span><b id="tgStatus"></b></div>
+          <div class="row"><label class="inline" style="color:var(--text);cursor:pointer"><input type="checkbox" id="tgShare" style="accent-color:var(--accent)">Share my live pitch</label></div>
           <div class="controls"><button class="btn small" id="tgCopy">Copy code</button><button class="btn small" id="tgLeave">Leave room</button></div>
         </div>
       </div>
       <div class="card">
         <h2>What the room sees</h2>
-        <div class="hint" style="line-height:1.6;font-size:13px">Your name, voiced time and time in target this week, number of sessions, streak, and your last session's resonance change. While you practise, your running time is sent every few seconds. Your audio, recordings and pitch values never leave this computer.<br><br>Scores are encrypted with the room code before they're sent, so only people with the code can read them. Anyone with the code can join, so only give it to people you trust. Leaving the room removes your row.</div>
+        <div class="hint" style="line-height:1.6;font-size:13px">Your name, voiced time and time in target this week, number of sessions, streak, and your last session's resonance change. While you practise, your running time is sent every few seconds, and with <b>Share my live pitch</b> on, your pitch in Hz is sent several times a second for the live graph. Your audio and recordings never leave this computer.<br><br>Scores are encrypted with the room code before they're sent, so only people with the code can read them. Anyone with the code can join, so only give it to people you trust. Leaving the room removes your row.</div>
       </div>
     </div>
   </div>
@@ -299,19 +312,25 @@ input[type=text]{background:var(--panel2);border:1px solid var(--line);color:var
 <script>
 // ---------- Persistent settings ----------
 const LS_SET='vt_settings', LS_HIST='vt_history';
-const settings=Object.assign({low:165,high:220,sens:60},JSON.parse(localStorage.getItem(LS_SET)||'{}'));
+const settings=Object.assign({low:165,high:220},JSON.parse(localStorage.getItem(LS_SET)||'{}'));
+// Voice threshold, in dB below full scale. Older versions stored a 1-100 slider that bottomed out at -54 dB.
+if(settings.sensDb==null)settings.sensDb=settings.sens!=null?Math.round(-20*Math.log10(0.002+(100-settings.sens)/100*0.04)):45;
+delete settings.sens;
 const $=id=>document.getElementById(id);
-$('tLow').value=settings.low;$('tHigh').value=settings.high;$('sens').value=settings.sens;
+$('tLow').value=settings.low;$('tHigh').value=settings.high;$('sens').value=settings.sensDb;
+const METER_DB=80;   // level meter spans -80..0 dBFS
+function showSens(){$('sensTxt').textContent='−'+settings.sensDb+' dB';$('gateMark').style.left=(100*(1-settings.sensDb/METER_DB))+'%';}
+showSens();
 function saveSettings(){
   settings.low=Math.max(60,+$('tLow').value||165);
   settings.high=Math.max(settings.low+5,+$('tHigh').value||220);
-  settings.sens=+$('sens').value;
+  settings.sensDb=+$('sens').value;
   localStorage.setItem(LS_SET,JSON.stringify(settings));
   buildTones();
   resizeAll();redraw();
 }
 ['tLow','tHigh','sens'].forEach(id=>$(id).addEventListener('change',saveSettings));
-$('sens').addEventListener('input',()=>{settings.sens=+$('sens').value;});
+$('sens').addEventListener('input',()=>{settings.sensDb=+$('sens').value;showSens();});
 settings.show=Object.assign({pitch:true,trend:true,res:false,vol:false,map:true},settings.show||{});
 settings.win=settings.win||10;
 settings.pauseQuiet=settings.pauseQuiet!==false;
@@ -332,7 +351,7 @@ function showTab(t){
   document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('active',x.dataset.tab===t));
   document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.id===t));
   if(t==='history')renderHistory();
-  if(t==='together')renderTogether();
+  if(t==='together'){renderTogether();resizeCanvas($('tgLive'));tgAnim();}
   if(t==='practice'){resizeAll();redraw();}
 }
 
@@ -533,7 +552,7 @@ function stop(){
   if(actx)actx.close();
   recNode=null;
   $('startBtn').textContent='Start';$('startBtn').classList.remove('on');$('recBtn').disabled=true;
-  $('zone').textContent='Stopped';$('zone').className='zone';$('level').style.width='0';
+  $('zone').textContent='Stopped';$('zone').className='zone';$('level').style.width='0';$('level').classList.remove('on');
   updateOverlay(null);
   if(session&&session.voiced>=5){
     const h=loadHist();
@@ -632,10 +651,13 @@ function loop(){
   balanceChannels();
   analyser.getFloatTimeDomainData(buf);
   const rms=rmsOf(buf);
-  $('level').style.width=Math.min(100,rms*400)+'%';
-  const gate=0.002+(100-settings.sens)/100*0.04;
+  const rmsDb=20*Math.log10(rms+1e-9);
+  $('level').style.width=Math.max(0,Math.min(100,100*(1+rmsDb/METER_DB)))+'%';
+  // Once voicing, let the level sag 6 dB before giving up, so a quiet mic doesn't drop out between syllables.
+  const gateDb=-settings.sensDb-(quiet<HOLD?6:0);
+  $('level').classList.toggle('on',rmsDb>gateDb);
   let f=null;
-  if(rms>gate){
+  if(rmsDb>gateDb){
     const r=yin(buf,actx.sampleRate);
     if(r&&r.conf>0.8&&r.f>65&&r.f<600){
       recent.push(r.f);if(recent.length>5)recent.shift();
@@ -662,6 +684,7 @@ function loop(){
   if(advance)frames.push(fr);
   if(recording)recTrace.push({t:actx.currentTime-recStart,f:fr.f,f2:fr.f2});
   if(now-tg.lastLive>4000){tg.lastLive=now;tgLive(true);}
+  tgSample(f,now);
   while(frames.length&&frames[0].t<t-MAXWIN)frames.shift();
   updateReadout(f);
   redraw(t);
@@ -1073,7 +1096,7 @@ const LS_ROOM='vt_room',CODE_ABC='ABCDEFGHJKLMNPQRSTUVWXYZ23456789',LIVE_TTL=150
 const tenc=new TextEncoder(),tdec=new TextDecoder();
 const hexOf=b=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
-const room=Object.assign({name:'',code:'',id:'',board:{},sort:'wi'},(()=>{try{return JSON.parse(localStorage.getItem(LS_ROOM)||'{}');}catch{return {};}})());
+const room=Object.assign({name:'',code:'',id:'',board:{},sort:'wi',sharePitch:true},(()=>{try{return JSON.parse(localStorage.getItem(LS_ROOM)||'{}');}catch{return {};}})());
 if(!/^[0-9a-f]{16}$/.test(room.id))room.id=hexOf(crypto.getRandomValues(new Uint8Array(8)));
 const saveRoom=()=>localStorage.setItem(LS_ROOM,JSON.stringify(room));
 saveRoom();
@@ -1172,7 +1195,7 @@ async function tgConnect(){
   tg.conns=BROKERS.map(u=>{const c=new Mqtt(u,tgOnMsg,tgOnState);c.sub(tg.base+'/#');return c;});
   tgPublishSummary();renderTogether();
 }
-function tgDisconnect(){tg.conns.forEach(c=>c.close());tg.conns=[];tg.key=null;tg.base='';tg.live={};clearTimeout(tg.pruneT);}
+function tgDisconnect(){tg.conns.forEach(c=>c.close());tg.conns=[];tg.key=null;tg.base='';tg.live={};tg.trace={};tg.tseq={};tg.batch=[];clearTimeout(tg.pruneT);}
 // Retained rows arrive right after subscribing. Once a broker has been up a few seconds, cached rows
 // it didn't send belong to people who left while we were away.
 function tgOnState(){
@@ -1196,6 +1219,18 @@ async function tgOnMsg(topic,data){
     tg.seen.add(id);
     const e=cleanEntry(o),old=room.board[id];if(!e||(old&&old.at>e.at))return;
     room.board[id]=e;delete tg.live[id];saveRoom();renderBoard();
+  }else if(kind==='trace'){
+    if(!Array.isArray(o.f)||o.f.length>60||!Number.isFinite(o.n))return;
+    // Both brokers deliver every batch: keep the first copy. s changes each time the sender's app starts.
+    const st=tg.tseq[id],s=String(o.s);
+    if(st&&st.s===s&&o.n<=st.n)return;
+    const rx=Date.now(),n=o.f.length,tr=tg.trace[id]||(tg.trace[id]=[]);
+    // Lay samples end to end; re-anchor to arrival time if network jitter has pushed them off.
+    let t0=rx-(n-1)*SAMPLE_MS;
+    if(st&&st.s===s&&o.n===st.n+1&&Math.abs(st.end+SAMPLE_MS-t0)<600)t0=st.end+SAMPLE_MS;
+    tg.tseq[id]={s,n:o.n,end:t0+(n-1)*SAMPLE_MS};
+    o.f.forEach((v,i)=>{v=+v;tr.push({t:t0+i*SAMPLE_MS,f:Number.isFinite(v)&&v>40&&v<1000?v:null});});
+    if(tg.live[id])tg.live[id].rx=rx;else tg.live[id]={t:0,i:0,rx};
   }else if(kind==='live'){
     const num=v=>Number.isFinite(+v)?Math.max(0,Math.min(1e5,+v)):0;
     if(o.left){delete room.board[id];saveRoom();}
@@ -1216,6 +1251,73 @@ async function tgLive(on){
   if(key!==tg.key)return;
   tg.conns.forEach(c=>c.pub(base+'/live/'+room.id,data,false));
 }
+
+// ---- Live pitch traces: 20 samples/s, sent in batches about 3 times a second ----
+const SAMPLE_MS=50,SEND_MS=300,TRACE_WIN=15000;
+const TG_COLORS=['#9fd3f0','#8ee3b0','#f3c178','#c9a6f0','#f08a8a','#7fe0d8','#e0e08a','#a6b8f0'];
+const tgColor=id=>id===room.id?PINK:TG_COLORS[parseInt(id.slice(0,6),16)%TG_COLORS.length];
+Object.assign(tg,{trace:{},tseq:{},mine:[],batch:[],lastSamp:0,lastSend:0,seq:0,sid:hexOf(crypto.getRandomValues(new Uint8Array(4)))});
+function tgSample(f,now){
+  if(now-tg.lastSamp<SAMPLE_MS)return;
+  tg.lastSamp=now;
+  const v=f?Math.round(f*10)/10:0;
+  tg.mine.push({t:Date.now(),f:v||null});
+  if(!tg.key||!room.sharePitch)return;
+  tg.batch.push(v);
+  if(now-tg.lastSend<SEND_MS)return;
+  tg.lastSend=now;
+  const batch=tg.batch;tg.batch=[];
+  const seq=++tg.seq;
+  if(!batch.some(x=>x))return;            // silence: nothing to draw, save the traffic
+  const key=tg.key,base=tg.base;
+  seal({s:tg.sid,n:seq,f:batch},key).then(d=>{if(key===tg.key)tg.conns.forEach(c=>c.pub(base+'/trace/'+room.id,d,false));});
+}
+let tgRaf=0;
+function tgAnim(){
+  cancelAnimationFrame(tgRaf);
+  if(!$('together').classList.contains('active'))return;
+  drawLive();tgRaf=requestAnimationFrame(tgAnim);
+}
+function drawLive(){
+  const c=$('tgLive'),g=c.getContext('2d'),W=c.width,H=c.height,d=window.devicePixelRatio||1,now=Date.now();
+  g.clearRect(0,0,W,H);
+  const lo=Math.log(75),hi=Math.log(420),padL=40*d;
+  const y=f=>{const v=H-6*d-(Math.log(f)-lo)/(hi-lo)*(H-12*d);return Math.max(3*d,Math.min(H-3*d,v));};
+  const x=t=>padL+(W-padL-8*d)*(1-(now-t)/TRACE_WIN);
+  g.fillStyle='rgba(240,166,202,0.12)';g.fillRect(padL,y(settings.high),W-padL,y(settings.low)-y(settings.high));
+  gridLines(g,W,H,d,[80,100,120,150,180,220,260,300,350,400],y);
+  const cut=now-TRACE_WIN-500,ids=[];
+  tg.mine=tg.mine.filter(p=>p.t>cut);
+  for(const id in tg.trace){tg.trace[id]=tg.trace[id].filter(p=>p.t>cut);if(!tg.trace[id].length)delete tg.trace[id];}
+  const lines=Object.entries(tg.trace).filter(([id])=>room.board[id]);
+  if(tg.mine.some(p=>p.f))lines.push([room.id,tg.mine]);
+  g.lineCap='round';g.lineJoin='round';g.font=(12*d)+'px Segoe UI';
+  const legend=[];
+  for(const [id,pts] of lines){
+    const col=tgColor(id),name=id===room.id?(room.name||'You'):room.board[id].name;
+    g.strokeStyle=col;g.lineWidth=(id===room.id?3:2.5)*d;g.beginPath();
+    let pen=false,last=null;
+    for(let i=0;i<pts.length;i++){
+      const p=pts[i];
+      if(!p.f){pen=false;continue;}
+      const X=x(p.t),Y=y(p.f);
+      // Silence arrives as explicit gaps, so a missing stretch between two voiced samples is network loss: bridge it.
+      if(pen&&p.t-pts[i-1].t<=1000)g.lineTo(X,Y);else g.moveTo(X,Y);
+      pen=true;last=p;
+    }
+    g.stroke();
+    const fresh=last&&now-last.t<700;
+    if(fresh){g.fillStyle=col;g.beginPath();g.arc(x(last.t),y(last.f),4*d,0,7);g.fill();}
+    legend.push(`<span><i style="background:${col}"></i>${esc(name)}${id===room.id?' <span class="hint">(you)</span>':''} <b style="color:${col}">${fresh?Math.round(last.f)+' Hz':'—'}</b></span>`);
+  }
+  if(!lines.length){
+    g.fillStyle=axisColor();g.textAlign='center';g.font=(14*d)+'px Segoe UI';
+    g.fillText(room.code?'Nobody is voicing right now. Press Space to start practising.':'Join a room to see each other\'s pitch live.',W/2,H/2);g.textAlign='left';
+  }
+  const html=legend.join('');
+  if($('tgLegend').innerHTML!==html)$('tgLegend').innerHTML=html;
+}
+window.addEventListener('resize',()=>{if($('together').classList.contains('active'))resizeCanvas($('tgLive'));});
 
 function renderTgStatus(){
   const el=$('tgStatus');if(!el)return;
@@ -1247,6 +1349,7 @@ function renderBoard(){
 }
 function renderTogether(){
   $('tgName').value=room.name;
+  $('tgShare').checked=room.sharePitch;
   $('tgOut').style.display=room.code?'none':'';
   $('tgIn').style.display=room.code?'':'none';
   $('tgCodeShow').textContent=fmtCode(room.code);
@@ -1267,6 +1370,7 @@ $('tgName').addEventListener('change',()=>{
   if(!n){$('tgName').value=room.name;return;}
   room.name=n;saveRoom();tgPublishSummary();
 });
+$('tgShare').addEventListener('change',e=>{room.sharePitch=e.target.checked;tg.batch=[];saveRoom();});
 $('tgCopy').onclick=e=>{navigator.clipboard.writeText(fmtCode(room.code)).then(()=>{e.target.textContent='Copied';setTimeout(()=>e.target.textContent='Copy code',1500);});};
 $('tgLeave').onclick=async()=>{
   if(!confirm('Leave this room? Your row is removed from its scoreboard.'))return;
