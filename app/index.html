@@ -163,6 +163,10 @@ input[type=text]{background:var(--panel2);border:1px solid var(--line);color:var
           <label class="inline">Mic level <div class="meter" style="width:200px" title="White tick: voice threshold. Set it just below your speaking level."><div id="level"></div><i id="gateMark"></i></div></label>
           <label class="inline">Sensitivity <input type="range" id="sens" min="20" max="100" value="45"> <span id="sensTxt" style="min-width:48px;font-variant-numeric:tabular-nums"></span></label>
         </div>
+        <div class="controls">
+          <label class="inline">Microphone <select id="micSel" style="background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:5px;max-width:360px"></select></label>
+          <span id="micWarn" style="color:var(--warn);font-size:13px"></span>
+        </div>
       </div>
       <div class="card" id="mapCard">
         <h2>Pitch × resonance map</h2>
@@ -520,10 +524,39 @@ const WORKLET=`class Rec extends AudioWorkletProcessor{
 }
 registerProcessor('rec',Rec);`;
 
+// ---------- Microphone choice ----------
+async function listMics(){
+  let devs=[];
+  try{devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput'&&d.deviceId!=='default'&&d.deviceId!=='communications');}catch{}
+  const sel=$('micSel'),e=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+  sel.innerHTML='<option value="">Windows default</option>'+devs.map((d,i)=>`<option value="${e(d.deviceId)}">${e(d.label||'Microphone '+(i+1))}</option>`).join('');
+  sel.value=devs.some(d=>d.deviceId===settings.micId)?settings.micId:'';
+}
+$('micSel').addEventListener('change',e=>{
+  settings.micId=e.target.value;localStorage.setItem(LS_SET,JSON.stringify(settings));e.target.blur();
+  $('micWarn').textContent='';
+  if(running){stop();start();}
+});
+navigator.mediaDevices?.addEventListener?.('devicechange',listMics);
+function micError(e){
+  const why={NotAllowedError:'Windows or the app is blocking the microphone. Check Windows Settings → Privacy & security → Microphone, and turn on "Microphone access" and "Let desktop apps access your microphone".',
+    NotFoundError:'No microphone was found. Plug one in, or check Windows Settings → System → Sound → Input.',
+    NotReadableError:'The microphone is in use or not responding. Close other apps that might hold it exclusively (some voice chat or recording apps do), or pick another microphone below Start.'}[e.name]||'';
+  alert('Could not open the microphone.\n\n'+(why||'Check Windows Settings → Privacy & security → Microphone → "Let desktop apps access your microphone".')+'\n\n('+e.name+': '+e.message+')');
+}
+let silentFor=0;
 async function start(){
+  const base={echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:{ideal:1}};
+  $('micWarn').textContent='';silentFor=0;
   try{
-    stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:{ideal:1}}});
-  }catch(e){alert('Could not open the microphone.\n\nCheck Windows Settings → Privacy & security → Microphone → "Let desktop apps access your microphone".\n\n'+e.message);return;}
+    stream=await navigator.mediaDevices.getUserMedia({audio:settings.micId?{...base,deviceId:{exact:settings.micId}}:base});
+  }catch(e){
+    if(!settings.micId||e.name==='NotAllowedError'){micError(e);return;}
+    // The chosen mic is gone or busy: fall back to the Windows default rather than failing.
+    try{stream=await navigator.mediaDevices.getUserMedia({audio:base});$('micWarn').textContent='The chosen microphone isn\'t available, so the Windows default is in use.';}
+    catch(e2){micError(e2);return;}
+  }
+  listMics();   // names are only readable once the mic has been opened
   actx=new (window.AudioContext||window.webkitAudioContext)();
   const src=actx.createMediaStreamSource(stream);
   // Split channels; a "mono" mic often arrives as stereo with one silent side.
@@ -561,6 +594,7 @@ function stop(){
   recNode=null;
   $('startBtn').textContent='Start';$('startBtn').classList.remove('on');$('recBtn').disabled=true;
   $('zone').textContent='Stopped';$('zone').className='zone';$('level').style.width='0';$('level').classList.remove('on');
+  if($('micWarn').dataset.silent){$('micWarn').textContent='';$('micWarn').dataset.silent='';}
   updateOverlay(null);
   if(session&&session.voiced>=5){
     const h=loadHist();
@@ -666,6 +700,10 @@ function loop(){
   analyser.getFloatTimeDomainData(buf);
   const rms=rmsOf(buf);
   const rmsDb=20*Math.log10(rms+1e-9);
+  // A muted, unplugged or wrong device sends (near) digital silence: say so instead of just showing nothing.
+  silentFor=rmsDb<-95?silentFor+dt:0;
+  const sw=silentFor>3?'No sound from "'+(micLabel||'this microphone')+'". Choose another microphone, or check it isn\'t muted in Windows sound settings.':'';
+  if(sw!==($('micWarn').dataset.silent||'')){if(sw||$('micWarn').dataset.silent)$('micWarn').textContent=sw;$('micWarn').dataset.silent=sw;}
   $('level').style.width=Math.max(0,Math.min(100,100*(1+rmsDb/METER_DB)))+'%';
   // Once voicing, let the level sag 6 dB before giving up, so a quiet mic doesn't drop out between syllables.
   const gateDb=-settings.sensDb-(quiet<HOLD?6:0);
@@ -1593,6 +1631,7 @@ if(window.updateApi){
   $('updInstall').onclick=()=>{if(running)stop();setTimeout(()=>updateApi.install(),300);};
 }else $('updCheck').disabled=true;
 
+listMics();
 applyShow();updateMeters();
 </script>
 </body>
