@@ -415,7 +415,15 @@ function yin(buf,sr,thresh=0.15){
   }
   const r=refine(best);r.loose=true;return r;
 }
-const YIN_LOOSE=0.45,MIN_CONF=0.55,BRIDGE_S=0.15;
+const YIN_LOOSE=0.45,MIN_CONF=0.55,BRIDGE_S=0.15,MIN_RUN=0.1,JUMP_OCT=0.35;
+// True when the window's energy is concentrated in a burst (a click or key press) rather than spread like voice.
+function impulsive(b){
+  const K=8,L=Math.floor(b.length/K),e=[];
+  for(let k=0;k<K;k++){let s=0;for(let i=k*L;i<(k+1)*L;i++)s+=b[i]*b[i];e.push(s+1e-12);}
+  const sorted=e.slice().sort((a,c)=>a-c);
+  return sorted[K-1]>IMPULSE_RATIO*sorted[K>>1];
+}
+const IMPULSE_RATIO=12;
 
 // ---------- Formants (Burg LPC + polynomial roots) ----------
 const FS_LPC=11000,LPC_ORDER=12;
@@ -535,7 +543,7 @@ let roll={r:[],l:[],c:[],db:[]},cur=null,lastA=0,micLabel='';
 let cal=null;                         // baseline capture in progress
 const MAXWIN=30;
 const HOLD=0.2;              // keep the graphs moving this long after voicing stops, to bridge consonants
-let plotT=0,quiet=Infinity,lastPitch=null,prevLoose=0;  // graph clock (s); time since last voiced frame (s)
+let plotT=0,quiet=Infinity,lastPitch=null,prevLoose=0,voicedRun=0;  // graph clock (s); time since last voiced frame (s)
 
 // Records mono PCM in 4096-sample blocks
 const WORKLET=`class Rec extends AudioWorkletProcessor{
@@ -729,20 +737,30 @@ function loop(){
   // Once voicing, let the level sag 6 dB before giving up, so a quiet mic doesn't drop out between syllables.
   const gateDb=-settings.sensDb-(quiet<HOLD?6:0);
   $('level').classList.toggle('on',rmsDb>gateDb);
-  let f=null;
-  if(rmsDb>gateDb){
+  let f=null,raw=null;
+  // Key presses and mouse clicks ring briefly at a low pitch. They're rejected two ways: a frame whose
+  // energy spikes and dies inside the window isn't voice, and a new pitch must last MIN_RUN before it counts.
+  if(rmsDb>gateDb&&!impulsive(buf)){
     const r=yin(buf,actx.sampleRate);
     // A reading from the loose fallback only counts once the next frame agrees with it; noise doesn't.
     let use=r&&r.conf>MIN_CONF&&r.f>65&&r.f<600;
     if(use&&r.loose){use=prevLoose&&Math.abs(Math.log2(r.f/prevLoose))<0.09;prevLoose=r.f;}else if(r&&!r.loose)prevLoose=0;
     if(use){
       recent.push(r.f);if(recent.length>5)recent.shift();
-      f=median(recent);
-      if(recent.length>=3&&Math.abs(Math.log2(r.f/f))>0.6)f=null;   // reject octave jumps
+      raw=median(recent);
+      if(recent.length>=3&&Math.abs(Math.log2(r.f/raw))>0.6)raw=null;   // reject octave jumps
     }
-    // A frame or two with no reading in the middle of a word: carry the last pitch across instead of breaking the line.
-    if(f)lastPitch={f,t:now};else if(lastPitch&&now-lastPitch.t<BRIDGE_S*1000)f=lastPitch.f;
-  }else{recent=[];lastPitch=null;}
+  }
+  if(rmsDb<=gateDb)recent=[];
+  const cont=lastPitch&&now-lastPitch.t<BRIDGE_S*1000;   // already talking: no need to re-confirm
+  // Mid-speech, a reading that leaps 4+ semitones from the last one in a single frame is a click over the
+  // voice, not the voice: treat it as a dropout. A real change survives the bridge and confirms again.
+  if(raw&&cont&&Math.abs(Math.log2(raw/lastPitch.f))>JUMP_OCT){raw=null;recent.pop();}
+  voicedRun=raw?voicedRun+dt:0;
+  if(raw&&(voicedRun>=MIN_RUN||cont)){f=raw;lastPitch={f,t:now};}
+  // A frame or two with no reading in the middle of a word: carry the last pitch across instead of breaking the line.
+  else if(!raw&&cont&&rmsDb>gateDb)f=lastPitch.f;
+  else if(rmsDb<=gateDb)lastPitch=null;
   quiet=f?0:quiet+dt;
   fogTick(f,dt);
   const advance=!settings.pauseQuiet||quiet<HOLD;
