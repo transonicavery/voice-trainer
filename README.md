@@ -4,7 +4,7 @@ Desktop voice training app (Electron): live pitch, resonance and vocal weight ag
 
 ## Download
 
-Get `Voice Trainer-win64.zip` from [Releases](../../releases), unzip it, and run `Voice Trainer.exe`. The app isn't code-signed, so the first time Windows shows "Windows protected your PC": click **More info → Run anyway**.
+Get `Voice.Trainer-win64.zip` from [Releases](../../releases), unzip it, and run `Voice Trainer.exe`. The app isn't code-signed, so the first time Windows shows "Windows protected your PC": click **More info → Run anyway**.
 
 ## Scoreboard rooms
 
