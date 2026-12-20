@@ -157,8 +157,8 @@ input[type=text]{background:var(--panel2);border:1px solid var(--line);color:var
           <button class="btn primary" id="startBtn">Start</button>
           <button class="btn rec" id="recBtn" disabled>● Record</button>
           <div style="flex:1"></div>
-          <label class="inline">Mic level <div class="meter" style="width:160px" title="White tick: voice threshold. Set it just below your speaking level."><div id="level"></div><i id="gateMark"></i></div></label>
-          <label class="inline">Sensitivity <input type="range" id="sens" min="20" max="80" value="45"> <span id="sensTxt" style="min-width:48px;font-variant-numeric:tabular-nums"></span></label>
+          <label class="inline">Mic level <div class="meter" style="width:200px" title="White tick: voice threshold. Set it just below your speaking level."><div id="level"></div><i id="gateMark"></i></div></label>
+          <label class="inline">Sensitivity <input type="range" id="sens" min="20" max="100" value="45"> <span id="sensTxt" style="min-width:48px;font-variant-numeric:tabular-nums"></span></label>
         </div>
       </div>
       <div class="card" id="mapCard">
@@ -318,7 +318,7 @@ if(settings.sensDb==null)settings.sensDb=settings.sens!=null?Math.round(-20*Math
 delete settings.sens;
 const $=id=>document.getElementById(id);
 $('tLow').value=settings.low;$('tHigh').value=settings.high;$('sens').value=settings.sensDb;
-const METER_DB=80;   // level meter spans -80..0 dBFS
+const METER_DB=100;  // level meter spans -100..0 dBFS
 function showSens(){$('sensTxt').textContent='−'+settings.sensDb+' dB';$('gateMark').style.left=(100*(1-settings.sensDb/METER_DB))+'%';}
 showSens();
 function saveSettings(){
@@ -583,9 +583,15 @@ function balanceChannels(){
 }
 
 // Frames stop for a minimised window, so the overlay's clock drives the loop while it is open.
-let rafWin=window;
-function schedule(){rafWin=ovOpen()?ov:window;raf=rafWin.requestAnimationFrame(loop);}
-function unschedule(){try{rafWin.cancelAnimationFrame(raf);}catch{}}
+// A minimised window gets no animation frames (and Electron still calls it visible), so a backup timer
+// keeps practice, and live pitch for the room, running. Whichever fires first runs the loop.
+let rafWin=window,tmo=0;
+function tick(){unschedule();loop();}
+function schedule(){
+  rafWin=ovOpen()?ov:window;raf=rafWin.requestAnimationFrame(tick);
+  tmo=setTimeout(tick,30);
+}
+function unschedule(){clearTimeout(tmo);try{rafWin.cancelAnimationFrame(raf);}catch{}}
 function analyse(f,db,adt){
   const F=formants(buf,actx.sampleRate);
   if(cal)cal.t+=adt;
@@ -751,6 +757,16 @@ function redraw(tNow){
   if(!document.hidden)drawPlots(tNow,settings.show);
   if(ovOpen()){drawWin=ov;try{drawPlots(tNow,settings.ov.show);}finally{drawWin=window;}}
 }
+// While you aren't practising, the main loop doesn't run: keep friends' lines moving on the overlay anyway.
+let ovIdleT=0;
+function ovIdle(){
+  if(!ovOpen())return;
+  ov.requestAnimationFrame(ovIdle);
+  const now=performance.now();
+  if(running||now-ovIdleT<33)return;
+  ovIdleT=now;
+  if(room.code&&(settings.ov.show.fr||settings.ov.show.tg)&&Object.keys(tg.trace).length)redraw();
+}
 function drawPlots(tNow,show){
   const win=settings.win;
   if(show.pitch)drawPitch(tNow,win);
@@ -758,6 +774,7 @@ function drawPlots(tNow,show){
   if(show.res)drawRes(tNow,win);
   if(show.vol)drawVol(tNow,win);
   if(show.map)drawMap(tNow);
+  if(drawWin!==window&&show.tg)drawLive(ctxOf('gTg'),null,true);
 }
 function xMap(W,d,tNow,win){return t=>40*d+(W-40*d)*(1-(tNow-t)/win);}
 function drawPitch(tNow,win){
@@ -770,8 +787,18 @@ function drawPitch(tNow,win){
   gridLines(g,W,H,d,pTicks(),v=>yOf(v,H));
   g.fillStyle='rgba(159,211,240,0.45)';if(drawWin!==window)g.fillStyle=BLUE;if(yOf(85,H)-yOf(155,H)>24*d)g.fillText('typical male',W-90*d,(yOf(85,H)+yOf(155,H))/2+4*d);
   g.fillStyle='rgba(240,166,202,0.7)';if(drawWin!==window)g.fillStyle=PINK;g.fillText('target',W-60*d,yh+14*d);
+  let friends=0;
+  if(drawWin!==window&&settings.ov.show.fr&&room.code){
+    // The plot clock pauses in silence; friends' samples are wall-clock, so place them back from the right edge.
+    const xs=xMap(W,d,tNow,win),now=Date.now();
+    for(const L of tgLines(false)){
+      const xf=t=>xs(tNow-(now-t)/1000);
+      strokeTrace(g,L,xf,v=>yOf(v,H),2.5*d,d);friends++;
+      if(L.fresh)labelHead(g,L,xf(L.last.t),yOf(L.last.f,H),d);
+    }
+  }
   drawSeries(g,xMap(W,d,tNow,win),'f',v=>yOf(v,H),b=>pitchColor(b.f),3*d);
-  if(!running&&!frames.length){g.fillStyle=axisColor();g.font=(14*d)+'px Segoe UI';g.textAlign='center';g.fillText(drawWin===window?'Press Start (or Space) and start speaking':'Press Start and start speaking',W/2,H/2);g.textAlign='left';}
+  if(!running&&!frames.length&&!friends){g.fillStyle=axisColor();g.font=(14*d)+'px Segoe UI';g.textAlign='center';g.fillText(drawWin===window?'Press Start (or Space) and start speaking':'Press Start and start speaking',W/2,H/2);g.textAlign='left';}
 }
 function drawRes(tNow,win){
   const {g,W,H,d}=ctxOf('gRes');g.clearRect(0,0,W,H);
@@ -940,6 +967,7 @@ button:hover{background:rgba(255,255,255,.2);color:#fff}
 button.on{background:#f0a6ca;color:#2a1020}
 button{flex:none}
 #oHz{min-width:0;overflow:hidden}
+.p.t{flex:3}
 input{flex:0 1 44px;width:44px;min-width:0;accent-color:#f0a6ca;cursor:pointer}
 #plots{flex:1;min-height:0;display:flex;flex-direction:column}
 .p{position:relative;flex:2;min-height:0}.p.v{flex:1}.p.m{flex:3}
@@ -951,15 +979,15 @@ input{flex:0 1 44px;width:44px;min-width:0;accent-color:#f0a6ca;cursor:pointer}
 </style></head><body><div id="box"><div id="bar">
 <span id="oHz">—</span><span class="sp"></span>
 <button class="ctl" id="oStart">Start</button>
-<button class="ctl" data-k="pitch" title="Pitch">P</button><button class="ctl" data-k="trend" title="Resonance and weight">R</button><button class="ctl" data-k="res" title="Formants">F</button><button class="ctl" data-k="vol" title="Volume">V</button><button class="ctl" data-k="map" title="Pitch × resonance map">M</button>
+<button class="ctl" data-k="pitch" title="Pitch">P</button><button class="ctl" data-k="trend" title="Resonance and weight">R</button><button class="ctl" data-k="res" title="Formants">F</button><button class="ctl" data-k="vol" title="Volume">V</button><button class="ctl" data-k="map" title="Pitch × resonance map">M</button><button class="ctl" data-k="fr" title="Friends' pitch on your pitch graph">T</button><button class="ctl" data-k="tg" title="Live room panel">L</button>
 <input class="ctl" id="oAlpha" type="range" min="0" max="100" title="Background opacity">
 <button id="oLock" title="Lock: clicks pass through to the app underneath">Lock</button>
 <button class="ctl" id="oClose" title="Back to the full app">✕</button>
-</div><div id="plots"><div class="p" data-p="pitch"><canvas id="graph"></canvas></div><div class="p" data-p="trend"><canvas id="gTrend"></canvas></div><div class="p" data-p="res"><canvas id="gRes"></canvas></div><div class="p v" data-p="vol"><canvas id="gVol"></canvas></div><div class="p m" data-p="map"><canvas id="gMap"></canvas></div></div></div><div id="grip" title="Resize"></div></body></html>`;
+</div><div id="plots"><div class="p" data-p="pitch"><canvas id="graph"></canvas></div><div class="p" data-p="trend"><canvas id="gTrend"></canvas></div><div class="p" data-p="res"><canvas id="gRes"></canvas></div><div class="p v" data-p="vol"><canvas id="gVol"></canvas></div><div class="p m" data-p="map"><canvas id="gMap"></canvas></div><div class="p t" data-p="tg"><canvas id="gTg"></canvas></div></div></div><div id="grip" title="Resize"></div></body></html>`;
 let ov=null,ovLocked=false;
 settings.ov=Object.assign({alpha:65},settings.ov||{});
 if(settings.ov.show&&settings.ov.show.trend===undefined)settings.ov.show={...settings.ov.show,trend:true,res:false};
-settings.ov.show=Object.assign({pitch:true,trend:true,res:false,vol:false,map:false},settings.ov.show||{});
+settings.ov.show=Object.assign({pitch:true,trend:true,res:false,vol:false,map:false,fr:true,tg:false},settings.ov.show||{});
 function ovOpen(){return !!ov&&!ov.closed;}
 function storeSettings(){localStorage.setItem(LS_SET,JSON.stringify(settings));}
 function toggleOverlay(){
@@ -996,6 +1024,7 @@ function toggleOverlay(){
   ov.addEventListener('resize',fitOverlay);
   applyOvShow();updateOverlay(null);
   if(running){unschedule();schedule();}
+  ovIdle();
 }
 function fitOverlay(){
   if(!ovOpen())return;
@@ -1195,7 +1224,7 @@ async function tgConnect(){
   tg.conns=BROKERS.map(u=>{const c=new Mqtt(u,tgOnMsg,tgOnState);c.sub(tg.base+'/#');return c;});
   tgPublishSummary();renderTogether();
 }
-function tgDisconnect(){tg.conns.forEach(c=>c.close());tg.conns=[];tg.key=null;tg.base='';tg.live={};tg.trace={};tg.tseq={};tg.batch=[];clearTimeout(tg.pruneT);}
+function tgDisconnect(){tg.conns.forEach(c=>c.close());tg.conns=[];tg.key=null;tg.base='';tg.live={};tg.trace={};tg.batch=[];clearTimeout(tg.pruneT);}
 // Retained rows arrive right after subscribing. Once a broker has been up a few seconds, cached rows
 // it didn't send belong to people who left while we were away.
 function tgOnState(){
@@ -1220,16 +1249,17 @@ async function tgOnMsg(topic,data){
     const e=cleanEntry(o),old=room.board[id];if(!e||(old&&old.at>e.at))return;
     room.board[id]=e;delete tg.live[id];saveRoom();renderBoard();
   }else if(kind==='trace'){
-    if(!Array.isArray(o.f)||o.f.length>60||!Number.isFinite(o.n))return;
-    // Both brokers deliver every batch: keep the first copy. s changes each time the sender's app starts.
-    const st=tg.tseq[id],s=String(o.s);
-    if(st&&st.s===s&&o.n<=st.n)return;
-    const rx=Date.now(),n=o.f.length,tr=tg.trace[id]||(tg.trace[id]=[]);
-    // Lay samples end to end; re-anchor to arrival time if network jitter has pushed them off.
-    let t0=rx-(n-1)*SAMPLE_MS;
-    if(st&&st.s===s&&o.n===st.n+1&&Math.abs(st.end+SAMPLE_MS-t0)<600)t0=st.end+SAMPLE_MS;
-    tg.tseq[id]={s,n:o.n,end:t0+(n-1)*SAMPLE_MS};
-    o.f.forEach((v,i)=>{v=+v;tr.push({t:t0+i*SAMPLE_MS,f:Number.isFinite(v)&&v>40&&v<1000?v:null});});
+    if(!Array.isArray(o.f)||!o.f.length||o.f.length>60||!Number.isFinite(o.k))return;
+    // Each sample carries its slot on the sender's clock (20 per second). Copies from both brokers fill
+    // the same slots, so a batch one broker drops is filled by the other, and late batches land in place.
+    // s changes each time the sender's app starts, which restarts their clock.
+    const s=String(o.s).slice(0,16),rx=Date.now(),kEnd=o.k+o.f.length-1;
+    let tr=tg.trace[id];
+    if(!tr||tr.s!==s)tr=tg.trace[id]={s,off:Infinity,pts:new Map(),nm:''};
+    // Sender clock -> ours is a fixed offset; the fastest delivery seen is the best estimate of it.
+    tr.off=Math.min(tr.off,rx-kEnd*SAMPLE_MS);
+    tr.nm=String(o.nm||'').slice(0,24);
+    o.f.forEach((v,i)=>{v=+v;tr.pts.set(o.k+i,Number.isFinite(v)&&v>40&&v<1000?v:null);});
     if(tg.live[id])tg.live[id].rx=rx;else tg.live[id]={t:0,i:0,rx};
   }else if(kind==='live'){
     const num=v=>Number.isFinite(+v)?Math.max(0,Math.min(1e5,+v)):0;
@@ -1256,66 +1286,94 @@ async function tgLive(on){
 const SAMPLE_MS=50,SEND_MS=300,TRACE_WIN=15000;
 const TG_COLORS=['#9fd3f0','#8ee3b0','#f3c178','#c9a6f0','#f08a8a','#7fe0d8','#e0e08a','#a6b8f0'];
 const tgColor=id=>id===room.id?PINK:TG_COLORS[parseInt(id.slice(0,6),16)%TG_COLORS.length];
-Object.assign(tg,{trace:{},tseq:{},mine:[],batch:[],lastSamp:0,lastSend:0,seq:0,sid:hexOf(crypto.getRandomValues(new Uint8Array(4)))});
+Object.assign(tg,{trace:{},mine:[],batch:[],k0:0,lastK:0,sid:hexOf(crypto.getRandomValues(new Uint8Array(4)))});
+const BATCH=Math.round(SEND_MS/SAMPLE_MS);
 function tgSample(f,now){
-  if(now-tg.lastSamp<SAMPLE_MS)return;
-  tg.lastSamp=now;
-  const v=f?Math.round(f*10)/10:0;
+  const k=Math.floor(now/SAMPLE_MS);      // slot on this computer's steady clock
+  if(k<=tg.lastK)return;
+  const v=f?Math.round(f*10)/10:0,gap=k-tg.lastK;
+  tg.lastK=k;
   tg.mine.push({t:Date.now(),f:v||null});
-  if(!tg.key||!room.sharePitch)return;
+  if(!tg.key||!room.sharePitch){tg.batch=[];return;}
+  if(tg.batch.length&&gap>4)tgFlush();     // a long stall: don't stretch the line across it
+  else for(let j=1;j<gap&&tg.batch.length;j++)tg.batch.push(v);   // a slow frame: repeat the reading
+  if(!tg.batch.length)tg.k0=k;
   tg.batch.push(v);
-  if(now-tg.lastSend<SEND_MS)return;
-  tg.lastSend=now;
-  const batch=tg.batch;tg.batch=[];
-  const seq=++tg.seq;
-  if(!batch.some(x=>x))return;            // silence: nothing to draw, save the traffic
+  if(tg.batch.length>=BATCH)tgFlush();
+}
+function tgFlush(){
+  const f=tg.batch,k=tg.k0;tg.batch=[];
+  if(!f.some(x=>x)||!tg.key)return;        // silence: nothing to draw, save the traffic
   const key=tg.key,base=tg.base;
-  seal({s:tg.sid,n:seq,f:batch},key).then(d=>{if(key===tg.key)tg.conns.forEach(c=>c.pub(base+'/trace/'+room.id,d,false));});
+  seal({s:tg.sid,k,nm:room.name,f},key).then(d=>{if(key===tg.key)tg.conns.forEach(c=>c.pub(base+'/trace/'+room.id,d,false));});
 }
 let tgRaf=0;
 function tgAnim(){
   cancelAnimationFrame(tgRaf);
   if(!$('together').classList.contains('active'))return;
-  drawLive();tgRaf=requestAnimationFrame(tgAnim);
+  const c=$('tgLive');drawLive({g:c.getContext('2d'),W:c.width,H:c.height,d:window.devicePixelRatio||1},$('tgLegend'),false);
+  tgRaf=requestAnimationFrame(tgAnim);
 }
-function drawLive(){
-  const c=$('tgLive'),g=c.getContext('2d'),W=c.width,H=c.height,d=window.devicePixelRatio||1,now=Date.now();
+// Drops samples older than the window and returns [{id,pts,name,col,last,fresh}] for everyone with a trace.
+function tgLines(withMine){
+  const now=Date.now(),cut=now-TRACE_WIN-500;
+  tg.mine=tg.mine.filter(p=>p.t>cut);
+  const out=[];
+  for(const id in tg.trace){
+    const tr=tg.trace[id];
+    for(const k of tr.pts.keys())if(tr.off+k*SAMPLE_MS<cut)tr.pts.delete(k);
+    if(!tr.pts.size){delete tg.trace[id];continue;}
+    const name=room.board[id]?room.board[id].name:tr.nm;
+    if(!name)continue;
+    out.push([id,name,[...tr.pts].sort((a,b)=>a[0]-b[0]).map(([k,f])=>({t:tr.off+k*SAMPLE_MS,f}))]);
+  }
+  if(withMine&&tg.mine.some(p=>p.f))out.push([room.id,room.name||'You',tg.mine]);
+  return out.map(([id,name,pts])=>{
+    let last=null;for(let i=pts.length-1;i>=0;i--)if(pts[i].f){last=pts[i];break;}
+    return {id,pts,col:tgColor(id),name,last,fresh:!!last&&now-last.t<1000};
+  });
+}
+// Strokes one trace. xOf takes a wall-clock time in ms.
+function strokeTrace(g,L,xOf,yOf,width,d){
+  g.strokeStyle=L.col;g.lineWidth=width;g.lineCap='round';g.lineJoin='round';g.beginPath();
+  let pen=false;
+  for(let i=0;i<L.pts.length;i++){
+    const p=L.pts[i];
+    if(!p.f){pen=false;continue;}
+    // Silence arrives as explicit gaps, so a missing stretch between two voiced samples is network loss: bridge it.
+    if(pen&&p.t-L.pts[i-1].t<=1000)g.lineTo(xOf(p.t),yOf(p.f));else g.moveTo(xOf(p.t),yOf(p.f));
+    pen=true;
+  }
+  g.stroke();
+  if(L.fresh){g.fillStyle=L.col;g.beginPath();g.arc(xOf(L.last.t),yOf(L.last.f),4*d,0,7);g.fill();}
+}
+// Name and current Hz just above the head of a line.
+function labelHead(g,L,X,Y,d){
+  g.font='600 '+(12*d)+'px Segoe UI';g.textAlign='right';g.fillStyle=L.col;
+  g.shadowColor='rgba(0,0,0,.8)';g.shadowBlur=3*d;
+  g.fillText(L.name+' '+Math.round(L.last.f),X-8*d,Y-9*d);
+  g.shadowBlur=0;g.textAlign='left';
+}
+function drawLive({g,W,H,d},legendEl,labels){
+  const now=Date.now();
   g.clearRect(0,0,W,H);
   const lo=Math.log(75),hi=Math.log(420),padL=40*d;
   const y=f=>{const v=H-6*d-(Math.log(f)-lo)/(hi-lo)*(H-12*d);return Math.max(3*d,Math.min(H-3*d,v));};
   const x=t=>padL+(W-padL-8*d)*(1-(now-t)/TRACE_WIN);
   g.fillStyle='rgba(240,166,202,0.12)';g.fillRect(padL,y(settings.high),W-padL,y(settings.low)-y(settings.high));
   gridLines(g,W,H,d,[80,100,120,150,180,220,260,300,350,400],y);
-  const cut=now-TRACE_WIN-500,ids=[];
-  tg.mine=tg.mine.filter(p=>p.t>cut);
-  for(const id in tg.trace){tg.trace[id]=tg.trace[id].filter(p=>p.t>cut);if(!tg.trace[id].length)delete tg.trace[id];}
-  const lines=Object.entries(tg.trace).filter(([id])=>room.board[id]);
-  if(tg.mine.some(p=>p.f))lines.push([room.id,tg.mine]);
-  g.lineCap='round';g.lineJoin='round';g.font=(12*d)+'px Segoe UI';
-  const legend=[];
-  for(const [id,pts] of lines){
-    const col=tgColor(id),name=id===room.id?(room.name||'You'):room.board[id].name;
-    g.strokeStyle=col;g.lineWidth=(id===room.id?3:2.5)*d;g.beginPath();
-    let pen=false,last=null;
-    for(let i=0;i<pts.length;i++){
-      const p=pts[i];
-      if(!p.f){pen=false;continue;}
-      const X=x(p.t),Y=y(p.f);
-      // Silence arrives as explicit gaps, so a missing stretch between two voiced samples is network loss: bridge it.
-      if(pen&&p.t-pts[i-1].t<=1000)g.lineTo(X,Y);else g.moveTo(X,Y);
-      pen=true;last=p;
-    }
-    g.stroke();
-    const fresh=last&&now-last.t<700;
-    if(fresh){g.fillStyle=col;g.beginPath();g.arc(x(last.t),y(last.f),4*d,0,7);g.fill();}
-    legend.push(`<span><i style="background:${col}"></i>${esc(name)}${id===room.id?' <span class="hint">(you)</span>':''} <b style="color:${col}">${fresh?Math.round(last.f)+' Hz':'—'}</b></span>`);
+  const lines=tgLines(true);
+  for(const L of lines){
+    strokeTrace(g,L,x,y,(L.id===room.id?3:2.5)*d,d);
+    if(labels&&L.fresh)labelHead(g,L,x(L.last.t),y(L.last.f),d);   // overlay panel has no legend
   }
   if(!lines.length){
-    g.fillStyle=axisColor();g.textAlign='center';g.font=(14*d)+'px Segoe UI';
-    g.fillText(room.code?'Nobody is voicing right now. Press Space to start practising.':'Join a room to see each other\'s pitch live.',W/2,H/2);g.textAlign='left';
+    g.fillStyle=axisColor();g.textAlign='center';g.font=(labels?12:14)*d+'px Segoe UI';
+    g.fillText(!room.code?'Join a room to see each other\'s pitch live.':labels?'Nobody is voicing':'Nobody is voicing right now. Press Space to start practising.',W/2,H/2);g.textAlign='left';
   }
-  const html=legend.join('');
-  if($('tgLegend').innerHTML!==html)$('tgLegend').innerHTML=html;
+  if(!legendEl)return;
+  const html=lines.map(L=>`<span><i style="background:${L.col}"></i>${esc(L.name)}${L.id===room.id?' <span class="hint">(you)</span>':''} <b style="color:${L.col}">${L.fresh?Math.round(L.last.f)+' Hz':'—'}</b></span>`).join('');
+  if(legendEl.innerHTML!==html)legendEl.innerHTML=html;
 }
 window.addEventListener('resize',()=>{if($('together').classList.contains('active'))resizeCanvas($('tgLive'));});
 
