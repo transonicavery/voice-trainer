@@ -1,0 +1,15 @@
+{
+  "name": "voice-trainer",
+  "productName": "Voice Trainer",
+  "version": "1.1.0",
+  "main": "main.js",
+  "private": true,
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.7.0"
+  },
+  "scripts": {
+    "start": "electron .",
+    "package": "electron-packager . \"Voice Trainer\" --platform=win32 --arch=x64 --icon=icon.ico --out=../dist --overwrite --asar --ignore=\"^/package-lock\\.json$\""
+  }
+}

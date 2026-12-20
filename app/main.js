@@ -1,0 +1,115 @@
+const { app, BrowserWindow, ipcMain, screen, session } = require('electron');
+const path = require('path');
+const fs = require('fs');
+
+const MIN_W = 260, MIN_H = 150;
+let win = null, overlay = null, grab = null;
+let lockRect = null, through = false, ticks = 0, timer = null;
+
+// Keep drawing when another window (a fullscreen game, say) covers the screen.
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+
+// Locked: clicks pass through everywhere except the Unlock button. The cursor is polled
+// rather than using setIgnoreMouseEvents' forward option, which installs a global mouse hook.
+function setThrough(on) {
+  if (!overlay || on === through) return;
+  through = on;
+  overlay.setIgnoreMouseEvents(on);
+}
+function overlayTick() {
+  if (!overlay) return;
+  if (++ticks % 20 === 0) {       // every 2 s: games can put themselves above other topmost windows
+    overlay.setAlwaysOnTop(true, 'screen-saver');
+    overlay.moveTop();
+  }
+  if (!lockRect) return setThrough(false);
+  const p = screen.getCursorScreenPoint(), b = overlay.getBounds(), r = lockRect;
+  const x = p.x - b.x, y = p.y - b.y;
+  setThrough(!(x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height));
+}
+
+const boundsFile = () => path.join(app.getPath('userData'), 'overlay-bounds.json');
+
+function overlayBounds() {
+  const wa = screen.getPrimaryDisplay().workArea;
+  const def = { width: 400, height: 300, x: wa.x + wa.width - 424, y: wa.y + 24 };
+  try {
+    const b = JSON.parse(fs.readFileSync(boundsFile(), 'utf8'));
+    if (![b.x, b.y, b.width, b.height].every(Number.isFinite)) return def;
+    // Only reuse the saved spot if its toolbar is still on a connected screen.
+    const cx = b.x + b.width / 2, cy = b.y + 14;
+    const ok = screen.getAllDisplays().some(({ workArea: a }) =>
+      cx >= a.x && cx < a.x + a.width && cy >= a.y && cy < a.y + a.height);
+    return ok ? { x: b.x, y: b.y, width: Math.max(MIN_W, b.width), height: Math.max(MIN_H, b.height) } : def;
+  } catch { return def; }
+}
+
+function saveBounds() {
+  if (!overlay) return;
+  try { fs.writeFileSync(boundsFile(), JSON.stringify(overlay.getBounds())); } catch (e) { console.error(e); }
+}
+
+app.whenReady().then(() => {
+  // Grant microphone access automatically; never prompt.
+  session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(perm === 'media'));
+  session.defaultSession.setPermissionCheckHandler((wc, perm) => perm === 'media');
+
+  win = new BrowserWindow({
+    width: 1280, height: 860, minWidth: 820, minHeight: 600,
+    title: 'Voice Trainer',
+    backgroundColor: '#14121a',
+    icon: path.join(__dirname, 'icon.png'),
+    autoHideMenuBar: true,
+    webPreferences: { contextIsolation: true, sandbox: true, preload: path.join(__dirname, 'preload.js') }
+  });
+  win.removeMenu();
+
+  // The page opens the overlay with window.open so it can draw into it directly.
+  win.webContents.setWindowOpenHandler(({ frameName }) => frameName !== 'overlay' ? { action: 'deny' } : {
+    action: 'allow',
+    overrideBrowserWindowOptions: {
+      ...overlayBounds(),
+      minWidth: MIN_W, minHeight: MIN_H,
+      title: 'Voice Trainer overlay',
+      frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false,
+      resizable: false, maximizable: false, minimizable: false, fullscreenable: false,
+      alwaysOnTop: true, skipTaskbar: true,
+      focusable: false            // clicking it never takes focus from the app underneath
+    }
+  });
+  win.webContents.on('did-create-window', (w) => {
+    overlay = w;
+    w.setAlwaysOnTop(true, 'screen-saver');
+    lockRect = null; through = false; ticks = 0;
+    timer = setInterval(overlayTick, 100);
+    w.on('closed', () => {
+      clearInterval(timer);
+      overlay = null; grab = null;
+      if (win && !win.isDestroyed()) {
+        win.webContents.send('overlay-closed');
+        if (win.isMinimized()) win.restore();
+        win.focus();
+      }
+    });
+    win.minimize();
+  });
+  win.on('closed', () => { win = null; if (overlay) overlay.destroy(); });
+
+  win.loadFile(path.join(__dirname, 'index.html'));
+});
+
+ipcMain.on('overlay-close', () => { if (overlay) overlay.close(); });
+ipcMain.on('overlay-lock', (e, rect) => { lockRect = rect; overlayTick(); });
+ipcMain.on('overlay-grab', (e, mode) => {
+  if (overlay) grab = { mode, p: screen.getCursorScreenPoint(), b: overlay.getBounds() };
+});
+ipcMain.on('overlay-grab-move', () => {
+  if (!overlay || !grab) return;
+  const p = screen.getCursorScreenPoint(), b = grab.b, dx = p.x - grab.p.x, dy = p.y - grab.p.y;
+  overlay.setBounds(grab.mode === 'size'
+    ? { x: b.x, y: b.y, width: Math.max(MIN_W, b.width + dx), height: Math.max(MIN_H, b.height + dy) }
+    : { x: b.x + dx, y: b.y + dy, width: b.width, height: b.height });
+});
+ipcMain.on('overlay-grab-end', () => { if (grab) { grab = null; saveBounds(); } });
+
+app.on('window-all-closed', () => app.quit());
