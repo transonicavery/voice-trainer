@@ -13,7 +13,9 @@
 html,body{height:100%}
 body{margin:0;font-family:"Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--text);font-size:14px}
 header{display:flex;align-items:center;gap:28px;padding:12px 24px;border-bottom:1px solid var(--line);background:#17141e;position:sticky;top:0;z-index:5}
-header h1{font-size:17px;margin:0;font-weight:600;letter-spacing:.2px}
+header h1{font-size:17px;margin:0;font-weight:600;letter-spacing:.2px;white-space:nowrap}
+header .hint{white-space:nowrap}
+#updBar{display:flex;align-items:center;gap:10px;white-space:nowrap;color:var(--text)}
 header h1 span{color:var(--accent)}
 nav{display:flex;gap:4px}
 nav button{background:none;border:none;color:var(--muted);font:inherit;padding:8px 14px;border-radius:8px;cursor:pointer}
@@ -123,9 +125,9 @@ input[type=text]{background:var(--panel2);border:1px solid var(--line);color:var
     <button data-tab="about">Tips</button>
   </nav>
   <div class="spacer"></div>
-  <span id="updBar" style="display:none" class="hint"><span id="updBarTxt"></span> <button class="btn small primary" id="updInstall">Restart to update</button></span>
+  <span id="updBar" style="display:none"><span id="updBarTxt"></span><button class="btn small primary" id="updInstall">Restart to update</button></span>
   <button class="btn small" id="ovBtn">Overlay</button>
-  <div class="hint">Space = start/stop · R = record · O = overlay · N = new prompt</div>
+  <div class="hint" id="keysHint">Space = start/stop · R = record · O = overlay · N = new prompt</div>
 </header>
 
 <main>
@@ -1579,7 +1581,8 @@ function showUpd(s){
   }[s.state]||'';
   $('updStatus').innerHTML=txt;
   $('updBar').style.display=s.state==='ready'?'':'none';
-  $('updBarTxt').textContent=s.state==='ready'?'Version '+s.version+' is ready.':'';
+  $('keysHint').style.display=s.state==='ready'?'none':'';   // the header has no room for both
+  $('updBarTxt').textContent=s.state==='ready'?'Update '+s.version+' ready':'';
   $('updCheck').disabled=s.state==='checking'||s.state==='downloading'||s.state==='dev';
 }
 if(window.updateApi){
